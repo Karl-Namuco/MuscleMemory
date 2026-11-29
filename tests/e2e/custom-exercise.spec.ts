@@ -41,7 +41,7 @@ test('create an exercise from a routine, recover the routine, and log pounds as 
   let navigating = false
   page.on('pageerror', (error) => {
     const cancelledStream =
-      /^\/127\.0\.0\.1:8080\/google\.firestore\.v1\.Firestore\/(Listen|Write)\/channel\?.* due to access control checks\.$/.test(
+      /^\/127\.0\.0\.1:(?:8080|5173)\/google\.firestore\.v1\.Firestore\/(Listen|Write)\/channel\?.* due to access control checks\.$/.test(
         error.message,
       )
     if (testInfo.project.name === 'iphone-webkit' && navigating && cancelledStream)

@@ -17,8 +17,13 @@ export default defineConfig({
   ],
   webServer: {
     command: 'npm run dev -- --port 5173 --strictPort',
-    env: { VITE_USE_EMULATORS: 'true', VITE_FIREBASE_EMULATOR_HOST: '127.0.0.1' },
+    env: {
+      VITE_USE_EMULATORS: 'true',
+      VITE_FIREBASE_EMULATOR_HOST: '127.0.0.1',
+      VITE_FIREBASE_EMULATOR_PROXY: 'true',
+    },
     url: 'http://127.0.0.1:5173',
-    reuseExistingServer: !process.env.CI,
+    // Tests require this server's explicit emulator and proxy configuration.
+    reuseExistingServer: false,
   },
 })

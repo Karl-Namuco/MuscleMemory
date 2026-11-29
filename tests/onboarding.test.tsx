@@ -218,6 +218,102 @@ describe('Training preferences setup', () => {
     expect((mock.saveProfile.mock.calls[0][0] as ProfileInput).onboardingCompleted).toBe(true)
   }, 15_000)
 
+  it('starts a completed edit at the first step when a newer draft has the same preferences', async () => {
+    mock.account!.profile = {
+      ...mock.account!.profile,
+      displayName: 'Alex',
+      onboardingCompleted: true,
+    }
+    mock.account!.preferences.sessionMinutes = 45
+    const preferences = mock.account!.preferences
+    mock.readDraft.mockResolvedValue({
+      uid: 'user-1',
+      savedAt: 20,
+      step: 4,
+      input: {
+        displayName: 'Alex',
+        onboardingCompleted: false,
+        preferences: {
+          ...Object.fromEntries(Object.entries(preferences).reverse()),
+          initialHistory: {
+            muscles: preferences.initialHistory.muscles,
+            lastWorkout: preferences.initialHistory.lastWorkout,
+            lastTrainedDate: preferences.initialHistory.lastTrainedDate,
+          },
+        },
+      },
+    })
+
+    renderSetup('/onboarding?edit=1')
+
+    expect(await screen.findByRole('heading', { name: 'Make it yours.' })).toBeVisible()
+    expect(screen.getByLabelText('What should we call you?')).toHaveValue('Alex')
+    expect(screen.queryByText('Your unfinished setup was restored from this device.')).toBeNull()
+    await waitFor(() =>
+      expect(mock.saveDraft).toHaveBeenLastCalledWith(
+        'user-1',
+        expect.objectContaining({ onboardingCompleted: true, preferences }),
+        0,
+      ),
+    )
+    expect(mock.saveProfile).not.toHaveBeenCalled()
+    expect(mock.clearDraft).not.toHaveBeenCalled()
+  })
+
+  it('restores a newer changed draft when editing completed preferences', async () => {
+    mock.account!.profile = {
+      ...mock.account!.profile,
+      displayName: 'Alex',
+      onboardingCompleted: true,
+    }
+    mock.readDraft.mockResolvedValue({
+      uid: 'user-1',
+      savedAt: 20,
+      step: 2,
+      input: {
+        displayName: 'Alex',
+        onboardingCompleted: false,
+        preferences: { ...mock.account!.preferences, sessionMinutes: 45 },
+      },
+    })
+
+    renderSetup('/onboarding?edit=1')
+
+    expect(await screen.findByRole('heading', { name: 'Find your training rhythm.' })).toBeVisible()
+    expect(screen.getByLabelText('Usual workout length')).toHaveValue(45)
+    expect(screen.getByText('Your unfinished setup was restored from this device.')).toBeVisible()
+    await waitFor(() =>
+      expect(mock.saveDraft).toHaveBeenLastCalledWith(
+        'user-1',
+        expect.objectContaining({ onboardingCompleted: true }),
+        2,
+      ),
+    )
+    expect(mock.saveProfile).not.toHaveBeenCalled()
+    expect(mock.clearDraft).not.toHaveBeenCalled()
+  })
+
+  it('retains the saved step for unfinished onboarding with identical account preferences', async () => {
+    mock.account!.profile.displayName = 'Alex'
+    mock.readDraft.mockResolvedValue({
+      uid: 'user-1',
+      savedAt: 20,
+      step: 4,
+      input: {
+        displayName: 'Alex',
+        onboardingCompleted: false,
+        preferences: mock.account!.preferences,
+      },
+    })
+
+    renderSetup()
+
+    expect(await screen.findByRole('heading', { name: 'Your starting point.' })).toBeVisible()
+    expect(screen.getByText('Your unfinished setup was restored from this device.')).toBeVisible()
+    expect(mock.saveProfile).not.toHaveBeenCalled()
+    expect(mock.clearDraft).not.toHaveBeenCalled()
+  })
+
   it('keeps local work available when saving fails', async () => {
     mock.saveProfile.mockRejectedValue(new Error('connection failed'))
     const user = userEvent.setup()
@@ -229,6 +325,11 @@ describe('Training preferences setup', () => {
       'Your preferences could not be saved.',
     )
     expect(mock.clearDraft).not.toHaveBeenCalled()
+    expect(mock.saveDraft).toHaveBeenLastCalledWith(
+      'user-1',
+      expect.objectContaining({ displayName: 'Alex', onboardingCompleted: false }),
+      4,
+    )
     expect(screen.getByRole('button', { name: 'Let’s get started' })).toBeEnabled()
   }, 15_000)
 })

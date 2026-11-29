@@ -1,6 +1,6 @@
 # Firebase configuration and deployment
 
-Status: the owner reported completing the earlier deployment. The new Adaptive increment is implemented locally and has not been deployed by the agent. Rebuild and deploy the compatible client and Firestore rules together before using Adaptive on the hosted site. Counted terminal Adaptive writes now include a separate cycle-coverage proof alongside bounded exercise-validation pages; older installed clients need to refresh to understand the scheduling fields and proof writes.
+Status: the Adaptive, Progress and reliability update was deployed to the existing `mywebapp-cb078` project on 2026-11-29 at [MuscleMemory](https://mywebapp-cb078.web.app). Hosting and compatible Firestore rules were released together; no indexes changed. Counted terminal Adaptive writes include a separate cycle-coverage proof alongside bounded exercise-validation pages. Older installed clients need to refresh to understand the scheduling fields, proof writes and Progress dashboard. Physical-device checks remain separate; see [testing](./testing.md).
 
 ## Local development
 
@@ -28,7 +28,7 @@ The local `npm run emulators:approve -- you@example.com` command is intentionall
 
 ## Hosting and PWA
 
-Hosting serves the generated `dist` directory and rewrites application routes to the entry page. Hashed assets receive immutable caching; the entry page and service worker use revalidation-friendly headers. The PWA manifest includes standard and maskable icons. Production service workers require a secure context, normally HTTPS; localhost is suitable for local preview.
+Hosting serves the generated `dist` directory and rewrites application routes to the entry page. The default header requires revalidation, followed by a specific immutable-cache rule for hashed assets. This covers the entry page, service worker and rewritten routes: [Firebase matches header patterns before rewrites](https://firebase.google.com/docs/hosting/full-config#headers). The PWA manifest includes standard and maskable icons. Production service workers require a secure context, normally HTTPS; localhost is suitable for local preview.
 
 Build and inspect locally before any deployment:
 
@@ -48,13 +48,13 @@ npm run build
 npx firebase deploy --only "firestore:rules,firestore:indexes,hosting"
 ```
 
-`firebase use --add` prompts for a project and an alias. Verify that the selected project matches `VITE_FIREBASE_PROJECT_ID` before continuing. The agent has not executed production publishing commands for this Adaptive increment.
+`firebase use --add` prompts for a project and an alias. Verify that the selected project matches `VITE_FIREBASE_PROJECT_ID` before continuing.
 
 For an existing deployment, keep its project selection and environment configuration, rebuild, and publish the new client and compatible rules:
 
 ```powershell
 npm run build
-npx firebase deploy --only "firestore:rules,firestore:indexes,hosting"
+npx firebase deploy --only "firestore:rules,hosting" --project mywebapp-cb078
 ```
 
 Workout logging uses private `users/{uid}/workoutSessions/{id}` documents, one to four bounded exercise-validation pages per workout revision, and `users/{uid}/workoutState/current`. Adaptive adds optional immutable `adaptiveContext` on its sessions and a separate per-split `adaptiveProgress` map on the current workout state. A counted terminal Adaptive revision also writes `users/{uid}/workoutSessions/{id}/validationPages/adaptive` atomically with its session, exercise pages and state. This internal page carries matching revision/mutation metadata and validates exact cycle coverage independently of exercise validation. Starting, editing, ending early and uncounted completion do not need the extra proof.
@@ -65,10 +65,10 @@ After publishing, refresh or accept the application's update prompt to load the 
 
 For Adaptive, use an active Adaptive split with saved routines. Review today's time, equipment, soreness and avoidance inputs; confirm any planned rest-day override explicitly. Verify that unavailable essential work is explained and optional omissions preserve the saved routine. Start an alternative, reload, perform a set and complete it with the appropriate count choice. After **Changes synced**, check that only the selected slot is consumed and earlier unfinished slots remain. A fully performed shortened plan still needs explicit inclusion. Also verify ending early and completing without inclusion preserve history without advancing the cycle. Repeat a start/finish while offline, then reconnect and confirm a single history identity and one advancement.
 
-Physical iPhone installation, background/resume behavior, keyboards, and production service-worker behavior still need device testing over HTTPS. The owner-reported earlier deployment does not certify this new Adaptive increment or those checks.
+Physical iPhone installation, background/resume behavior, keyboards, and installed production service-worker behavior still need device testing over HTTPS. Deployment and automated WebKit checks do not certify those device behaviors.
 
 ## Cost and operational limits
 
-The intended personal deployment stays on Spark and has no paid backend requirement. Free quotas are finite and can change; check the project's current Firebase Console quotas before launch. Workout saves write the session plus one to four exercise-validation pages; lifecycle transitions also write the active-workout pointer. A counted Adaptive finish adds one cycle-coverage proof write. Rest timer ticks do not trigger database writes. Current configuration lists and workout history are bounded to 200 recently changed records; Adaptive uses the loaded history and does not have a complete lifetime view. History pagination, analytics and richer repeat/reset overrides remain future work. Review usage as features grow. Quota exhaustion may interrupt service rather than transparently expanding capacity.
+The intended personal deployment stays on Spark and has no paid backend requirement. Free quotas are finite and can change; check the project's current Firebase Console quotas before launch. Workout saves write the session plus one to four exercise-validation pages; lifecycle transitions also write the active-workout pointer. A counted Adaptive finish adds one cycle-coverage proof write. Rest timer ticks do not trigger database writes. Current configuration lists and workout history are bounded to 200 recently changed records; Adaptive and Progress use the loaded history and do not have a complete lifetime view. History pagination, recovery analytics and richer repeat/reset overrides remain future work. Review usage as features grow. Quota exhaustion may interrupt service rather than transparently expanding capacity.
 
 Complete account exports and resumable account deletion are planned for Phase 6. Workout recovery downloads contain local checkpoints and are not complete exports or an account-deletion workflow.

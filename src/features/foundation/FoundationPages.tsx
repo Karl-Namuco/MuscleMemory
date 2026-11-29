@@ -1,77 +1,8 @@
 import { Link } from 'react-router-dom'
-import { Activity, Layers3, ShieldCheck, Smartphone, Target } from 'lucide-react'
+import { Layers3, Smartphone } from 'lucide-react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { useWorkouts } from '../../services/workouts/WorkoutProvider'
-import { workoutTotals } from '../../domain/workout/helpers'
 import '../plan/plan.css'
 
-export function ProgressPage() {
-  const workouts = useWorkouts()
-  const ended = workouts.sessions.filter((session) => session.status !== 'active')
-  const completed = ended.filter((session) => session.status === 'completed')
-  const performedSets = ended.reduce(
-    (sum, session) => sum + workoutTotals(session).completedSets,
-    0,
-  )
-  return (
-    <div className="page-enter">
-      <PageTitle
-        eyebrow="Every session adds up"
-        title="Your story, in progress."
-        description="Your saved training, one session at a time."
-      />
-      {workouts.loading ? (
-        <p role="status">Loading your workout history…</p>
-      ) : ended.length ? (
-        <>
-          <div className="preference-grid">
-            <section className="card">
-              <p className="eyebrow">Completed workouts</p>
-              <h2>{completed.length}</h2>
-              <p className="muted">Based on your saved sessions.</p>
-            </section>
-            <section className="card">
-              <p className="eyebrow">Performed sets</p>
-              <h2>{performedSets}</h2>
-              <p className="muted">Includes the work saved in sessions ended early.</p>
-            </section>
-            <section className="card">
-              <p className="eyebrow">Your latest session</p>
-              <h2>{ended[0].routineName}</h2>
-              <Link className="text-link" to={`/history/${ended[0].id}`}>
-                View the saved workout
-              </Link>
-            </section>
-          </div>
-          <Link className="btn btn-primary" to="/history">
-            View workout history
-          </Link>
-        </>
-      ) : (
-        <section className="empty-training card">
-          <div className="empty-icon">
-            <Activity size={40} strokeWidth={1.2} />
-          </div>
-          <h2>Your first chapter is ahead.</h2>
-          <p>
-            Start a routine, record the sets you perform, and save your workout. Your history will
-            appear here.
-          </p>
-          <Link className="btn btn-secondary" to="/train">
-            <Target size={17} /> Choose a workout
-          </Link>
-        </section>
-      )}
-      <div className="honest-note">
-        <ShieldCheck size={18} />
-        <p>
-          Workout history preserves the sets you performed. Detailed trends, personal records, and
-          recovery insights are coming later.
-        </p>
-      </div>
-    </div>
-  )
-}
 export function SettingsPage() {
   return (
     <div className="page-enter">
@@ -128,8 +59,9 @@ export function SettingsPage() {
                 <Dialog.Description>
                   Build routines and splits, log your actual sets, resume an interrupted workout,
                   and review saved sessions. Adaptive recommendations use your available time,
-                  equipment, recent training and recovery inputs. Detailed analytics, complete data
-                  export, and account deletion are coming later.
+                  equipment, recent training and recovery inputs. Progress shows saved workout
+                  consistency, training volume, strength trends and records. Complete data export
+                  and account deletion are coming later.
                 </Dialog.Description>
                 <Dialog.Close asChild>
                   <button className="btn btn-primary">Got it</button>

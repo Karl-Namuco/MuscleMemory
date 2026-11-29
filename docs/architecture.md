@@ -14,7 +14,7 @@ The client uses React, Vite, strict TypeScript, React Router, React Hook Form, Z
 | Types        | Stored account, training, and workout contracts                                                           | [types](../src/types/)                                                                                           |
 | Local drafts | Account-scoped forms and workout interruption recovery                                                    | [onboarding drafts](../src/features/onboarding/draft.ts), [workout storage](../src/services/workouts/storage.ts) |
 
-Routes wait for authentication resolution. An unapproved account sees the approval screen. An approved account with incomplete onboarding enters setup before the authenticated shell. Completed accounts can open Today, Plan, Train, History, Progress, Profile, and Settings. Plan manages routines, splits, and Fixed calendars; Today and Train recommend the next eligible workout for Rolling, Fixed or Adaptive mode. Adaptive exposes today's available time, equipment, soreness, muscles to avoid and ranked alternatives. Train also starts standalone library workouts, resumes active sessions, and links to completed or ended-early history. Progress analytics remain upcoming features.
+Routes wait for authentication resolution. An unapproved account sees the approval screen. An approved account with incomplete onboarding enters setup before the authenticated shell. Completed accounts can open Today, Plan, Train, History, Progress, Profile, and Settings. Plan manages routines, splits, and Fixed calendars; Today and Train recommend the next eligible workout for Rolling, Fixed or Adaptive mode. Adaptive exposes today's available time, equipment, soreness, muscles to avoid and ranked alternatives. Train also starts standalone library workouts, resumes active sessions, and links to completed or ended-early history. Progress derives consistency, weekly volume, exercise trends and observed records from the available saved history.
 
 ## Current database model
 
@@ -100,7 +100,7 @@ Switching active splits preserves their individual cursors. Editing a split star
 
 Consecutive rest slots after a counted completion reserve full dates in the account timezone. With `N` rest slots, the next training date is the completion's local date plus `N + 1` days. No rest slots means immediate availability. Leading rest slots do not block a new revision's first workout. The interface offers **Train early** with explicit confirmation. Missed dates and week boundaries do not consume slots or add catch-up volume.
 
-Rolling repeat/skip/swap/reset controls and derived analytics remain future work. See [recommendation behavior and plans](./recommendation-engine.md).
+Rolling repeat/skip/swap/reset controls and recovery analytics remain future work. See [recommendation behavior and plans](./recommendation-engine.md).
 
 ## Initial Adaptive scheduling
 
@@ -124,13 +124,21 @@ The routine exercise picker can create a named custom exercise without navigatin
 
 Actual weight fields support a per-set `inputWeightUnit` (`kg` or `lb`), initially falling back to the account preference. Pound entries are converted using 0.45359237 kilograms per pound and rounded to four decimal places for storage. Changing the display unit preserves the canonical `weightKg` value; planned targets, history, and totals continue to use their explicit account-unit labels. The optional input unit persists with the workout checkpoint and is backward compatible with older sets.
 
+## Progress analytics
+
+The [analytics module](../src/domain/progress/analytics.ts) derives read-only results from the account's loaded workout snapshots. No analytics collection or background writes are added. It validates ownership, lifecycle and actual performed sets, resolves duplicate session identities deterministically, and excludes active or future work. Completed workout counts use the session end date; trained days, working sets and external volume use each performed set's local date. Eight calendar weeks include zero-activity weeks and use the account timezone and week-start preference.
+
+External volume is actual kilograms times reps for non-warmup `weight-reps` sets. Assisted load and bodyweight are never treated as external lifted volume. Exercise trends use actual exercise identities, including substitutions, and separate tracking types. Records report observed load, reps, duration or distance where those measurements are comparable; no estimated maximum, automatic progression or medical recovery conclusion is generated.
+
+The [Progress page](../src/features/progress/ProgressPage.tsx) converts load presentation to the preferred unit, provides accessible charts with data alternatives, and links records to their saved sessions. Pending, cached and error states remain visible. Like history and Adaptive, these analytics cover the latest 200 changed sessions currently loaded, not a complete lifetime archive. Account switching recomputes results from the current owner only.
+
 ## Limitations
 
 - Authentication, first approval, and uncached account setup need a connection.
 - Browser storage can be evicted or manually cleared. Local drafts are not backups.
 - iOS can suspend JavaScript. Workout timers recover from timestamps; background alerts are not implemented.
 - WebKit automation does not certify physical iPhone installation, keyboard, backgrounding, or storage behavior.
-- Rolling and Adaptive recommendations and qualifying advancement, plus a 28-day Fixed calendar with move/swap/skip actions, are implemented. Automatic calendar extension, Rolling/Adaptive repeat/reset and richer override controls, analytics, complete data export, account deletion, and terminal-history editing remain unimplemented.
+- Rolling and Adaptive recommendations, Fixed calendar actions and the initial Progress dashboard are implemented. Automatic calendar extension, repeat/reset and richer override controls, recovery analytics, overload suggestions, complete export, account deletion and terminal-history editing remain unimplemented.
 - Firestore quotas and Spark limits can interrupt service. Query/listener scope must remain bounded as features grow.
 - The production build separates vendor chunks, but the Firebase SDK chunk still produces a size warning. Further bundle and loading optimization belongs to Phase 6.
-- The owner reported completing the earlier deployment. The agent has not published this Adaptive increment. Release the updated client and compatible rules together, and refresh older installed clients so they understand the new scheduling fields and proof writes.
+- The Adaptive, Progress and reliability client and compatible rules were published together on 2026-11-29 at [MuscleMemory](https://mywebapp-cb078.web.app). Refresh older installed clients so they understand the scheduling fields, proof writes and dashboard. Physical-device installation and backgrounding remain unverified.

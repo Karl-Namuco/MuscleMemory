@@ -4,6 +4,8 @@ An adaptive fitness PWA for desktop, tablet, and mobile, built around one questi
 
 The application includes account access, training configuration, reliable workout logging, and Rolling, Fixed and Adaptive recommendations on Today and Train. Rolling preserves split order after missed days; Fixed uses a dated 28-day calendar; Adaptive ranks unfinished workouts using time, equipment, recent performed work, soreness and saved preferences. The 69-exercise library, inline custom exercises, routine builder, split templates and performed-set history support the training flow. Account-scoped drafts and workout checkpoints preserve interruption recovery, offline saves and cloud confirmation.
 
+**Progress** shows eight local calendar weeks of workout consistency and external training volume, exercise performance trends and records from available saved history. Completed workouts and work saved in sessions ended early are distinguished. Load displays follow your kg/lb preference; calculations use canonical kilograms and only actual checked sets.
+
 ## Run locally
 
 Use a supported even-numbered Node.js LTS release (Node 24 recommended), npm, and Java 21 or later for the Firestore emulator. The package engine range is `^22.13.0 || ^24.0.0 || >=26.0.0`. Dependencies are pinned in [package-lock.json](./package-lock.json).
@@ -72,13 +74,13 @@ npx playwright install chromium webkit
 npm run test:e2e
 ```
 
-Playwright starts or reuses the Vite development server and runs desktop Chromium and iPhone-sized WebKit flows. See [testing](./docs/testing.md) for scope and physical-device limitations.
+Playwright starts its own emulator-enabled Vite development server and refuses to reuse an unknown server. It runs desktop Chromium and iPhone-sized WebKit flows. See [testing](./docs/testing.md) for executed results and physical-device limitations.
 
 ## Configuration and deployment
 
 Development defaults to emulators. [`.env.example`](./.env.example) documents the public Firebase web configuration for a real project. Production access requires an administrator-created `approvedUsers/{uid}` document with `active: true`; registration alone grants no private database access.
 
-The application targets Firebase Authentication, Firestore, and standard Firebase Hosting on Spark. No paid backend or Cloud Functions are required. The owner reported completing the earlier deployment. This Adaptive increment has not been deployed by the agent. Publish the compatible client and rules together, and refresh older installed clients for the new scheduling fields. See [deployment](./docs/deployment.md).
+The application targets Firebase Authentication, Firestore, and standard Firebase Hosting on Spark. No paid backend or Cloud Functions are required. The Adaptive, Progress and reliability update was published with compatible Firestore rules on 2026-11-29 at [MuscleMemory](https://mywebapp-cb078.web.app). Refresh older installed clients for the new scheduling fields and dashboard. See [deployment](./docs/deployment.md).
 
 ## Design and roadmap
 
@@ -87,4 +89,4 @@ The application targets Firebase Authentication, Firestore, and standard Firebas
 - [Development roadmap](./docs/roadmap.md)
 - [Testing](./docs/testing.md)
 
-Repeat/reset overrides, analytics, complete data export and account deletion remain future work. History currently loads the latest 200 changed sessions without pagination or terminal-history corrections; Adaptive uses that loaded history and reports limited history. Workout recovery downloads preserve local recovery records; they are not a complete account export. Browser storage is recoverable working state, not a guaranteed backup.
+Repeat/reset overrides, progressive-overload suggestions, recovery analytics, complete data export and account deletion remain future work. History currently loads the latest 200 changed sessions without pagination or terminal-history corrections; Adaptive and Progress use that available history. Records are best performances within those saved sessions, not guaranteed lifetime records. Workout recovery downloads preserve local recovery records; they are not a complete account export. Browser storage is recoverable working state, not a guaranteed backup.

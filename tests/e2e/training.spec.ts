@@ -40,7 +40,7 @@ test('configure exercises, routines, and durable splits with safe archive and of
   let networkTransition = false
   page.on('pageerror', (error) => {
     const cancelledStream =
-      /^\/127\.0\.0\.1:8080\/google\.firestore\.v1\.Firestore\/(Listen|Write)\/channel\?.* due to access control checks\.$/.test(
+      /^\/127\.0\.0\.1:(?:8080|5173)\/google\.firestore\.v1\.Firestore\/(Listen|Write)\/channel\?.* due to access control checks\.$/.test(
         error.message,
       )
     if (testInfo.project.name === 'iphone-webkit' && networkTransition && cancelledStream)
@@ -196,14 +196,20 @@ test('configure exercises, routines, and durable splits with safe archive and of
     page.getByRole('heading', { name: 'Offline training rhythm', exact: true }),
   ).toBeVisible()
 
-  await page.getByRole('button', { name: /^Push \/ Pull \/ Legs/ }).click()
-  await page
-    .getByRole('dialog', { name: 'Push / Pull / Legs', exact: true })
-    .getByRole('button', { name: 'Add template', exact: true })
-    .click()
-  await expect(page.getByRole('heading', { name: 'Push / Pull / Legs', exact: true })).toBeVisible()
+  await expect
+    .poll(async () => (await db.collection(`users/${uid}/splits`).get()).docs[0]?.data().archived)
+    .toBe(false)
+  await expect(
+    page.getByRole('region', { name: 'Training save recovery', exact: true }),
+  ).not.toBeVisible()
   await expect(page.getByText('Changes synced', { exact: true })).toBeVisible()
-  expect((await db.collection(`users/${uid}/routines`).get()).size).toBe(4)
+  await page.getByRole('button', { name: /^Push \/ Pull \/ Legs/ }).click()
+  const templatePreview = page.getByRole('dialog', { name: 'Push / Pull / Legs', exact: true })
+  await templatePreview.getByRole('button', { name: 'Add template', exact: true }).click()
+  await expect(templatePreview).not.toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Push / Pull / Legs', exact: true })).toBeVisible()
+  await expect.poll(async () => (await db.collection(`users/${uid}/routines`).get()).size).toBe(4)
+  await expect(page.getByText('Changes synced', { exact: true })).toBeVisible()
   await page.setViewportSize({ width: 320, height: 740 })
   await page.getByRole('button', { name: 'New split', exact: true }).click()
   const narrowEditor = page.getByRole('dialog', { name: 'Create a split' })

@@ -74,7 +74,7 @@ test('workouts retain actuals and timers across reload, finish offline, and pres
   let networkTransition = false
   page.on('pageerror', (error) => {
     const cancelledStream =
-      /^\/127\.0\.0\.1:8080\/google\.firestore\.v1\.Firestore\/(Listen|Write)\/channel\?.* due to access control checks\.$/.test(
+      /^\/127\.0\.0\.1:(?:8080|5173)\/google\.firestore\.v1\.Firestore\/(Listen|Write)\/channel\?.* due to access control checks\.$/.test(
         error.message,
       )
     if (testInfo.project.name === 'iphone-webkit' && networkTransition && cancelledStream)
@@ -260,7 +260,9 @@ test('workouts retain actuals and timers across reload, finish offline, and pres
   await expect(page).toHaveURL(/\/train\/[A-Za-z0-9_-]+$/)
   const secondId = page.url().split('/').at(-1)!
   expect(secondId).not.toBe(sessionId)
-  await expect(page.locator('.workout-previous').filter({ hasText: '42.5 kg × 8 reps' })).toBeVisible()
+  await expect(
+    page.locator('.workout-previous').filter({ hasText: '42.5 kg × 8 reps' }),
+  ).toBeVisible()
   await expect(
     page.getByRole('link', { name: 'View previous workout', exact: true }).first(),
   ).toHaveAttribute('href', `/history/${sessionId}`)

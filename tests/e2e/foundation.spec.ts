@@ -15,7 +15,7 @@ test('private account onboarding, durable preferences, navigation, and safe sign
     // Firebase maintainer explanation: https://github.com/firebase/firebase-js-sdk/issues/3708
     // The same diagnostic outside an explicit reload/sign-out still fails this test.
     const cancelledStream =
-      /^\/127\.0\.0\.1:8080\/google\.firestore\.v1\.Firestore\/(Listen|Write)\/channel\?.* due to access control checks\.$/.test(
+      /^\/127\.0\.0\.1:(?:8080|5173)\/google\.firestore\.v1\.Firestore\/(Listen|Write)\/channel\?.* due to access control checks\.$/.test(
         error.message,
       )
     if (testInfo.project.name === 'iphone-webkit' && leavingDocument && cancelledStream) {
@@ -89,7 +89,7 @@ test('private account onboarding, durable preferences, navigation, and safe sign
   await navigation.getByRole('link', { name: 'Train', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Show up. Start somewhere.' })).toBeVisible()
   await navigation.getByRole('link', { name: 'Progress', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Your story, in progress.' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Your work, taking shape.' })).toBeVisible()
   await navigation.getByRole('link', { name: 'Profile', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Alex Rivera', exact: true })).toBeVisible()
   await page.getByRole('link', { name: 'Edit preferences' }).click()

@@ -58,13 +58,25 @@ export function getFirebaseServices(): FirebaseServices {
       : productionConfig,
   )
   const auth = getAuth(app)
+  const proxyEmulator = usingEmulators && import.meta.env.VITE_FIREBASE_EMULATOR_PROXY === 'true'
   const db = initializeFirestore(app, {
     localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+    // Bound emulator listener requests across WebKit document reloads.
+    ...(proxyEmulator
+      ? {
+          experimentalForceLongPolling: true,
+          experimentalLongPollingOptions: { timeoutSeconds: 5 },
+        }
+      : {}),
   })
   if (usingEmulators) {
     const host = import.meta.env.VITE_FIREBASE_EMULATOR_HOST || '127.0.0.1'
     connectAuthEmulator(auth, `http://${host}:9099`, { disableWarnings: true })
-    connectFirestoreEmulator(db, host, 8080)
+    connectFirestoreEmulator(
+      db,
+      proxyEmulator ? window.location.hostname : host,
+      proxyEmulator ? Number(window.location.port) || 80 : 8080,
+    )
   }
   services = { app, auth, db }
   authPersistence = setPersistence(auth, browserLocalPersistence)

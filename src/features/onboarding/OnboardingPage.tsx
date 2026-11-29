@@ -153,6 +153,27 @@ function readableSaveError(error: unknown): string {
   return 'Your preferences could not be saved. Your setup is still here; please try again.'
 }
 
+function samePreferenceValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (Array.isArray(left) || Array.isArray(right))
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((value, index) => samePreferenceValue(value, right[index]))
+    )
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
+  const leftFields = Object.entries(left)
+  const rightFields = right as Record<string, unknown>
+  return (
+    leftFields.length === Object.keys(rightFields).length &&
+    leftFields.every(
+      ([key, value]) =>
+        Object.hasOwn(rightFields, key) && samePreferenceValue(value, rightFields[key]),
+    )
+  )
+}
+
 export default function OnboardingPage() {
   const { user, account, saveProfile, logout } = useAuth()
   const navigate = useNavigate()
@@ -202,6 +223,8 @@ export default function OnboardingPage() {
     let cancelled = false
     if (!uid) return
     setReady(false)
+    setStep(0)
+    setRestored(false)
     const currentAccount = accountRef.current
     const initial: ProfileInput = {
       displayName: currentAccount?.profile.displayName || userRef.current?.displayName || '',
@@ -214,7 +237,13 @@ export default function OnboardingPage() {
         if (cancelled) return
         if (draft && (!currentAccount || draft.savedAt > currentAccount.profile.updatedAt)) {
           const recoveredInput = recoverDraftInput(draft.input)
-          if (recoveredInput) {
+          // A retained checkpoint can be rewritten after the account save. Its
+          // timestamp alone does not make identical completed preferences unfinished.
+          const alreadySaved =
+            initial.onboardingCompleted &&
+            recoveredInput?.displayName === initial.displayName &&
+            samePreferenceValue(recoveredInput.preferences, initial.preferences)
+          if (recoveredInput && !alreadySaved) {
             reset({ ...recoveredInput, onboardingCompleted: initial.onboardingCompleted })
             setStep(Math.max(0, Math.min(4, draft.step)))
             setRestored(true)

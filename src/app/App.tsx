@@ -11,7 +11,8 @@ import { WorkoutProvider } from '../services/workouts/WorkoutProvider'
 import TrainPage from '../features/workouts/TrainPage'
 import ActiveWorkoutPage from '../features/workouts/ActiveWorkoutPage'
 import WorkoutHistoryPage from '../features/workouts/WorkoutHistoryPage'
-const TodayPage = lazy(() => import('../features/dashboard/TodayPage'))
+import TodayPage from '../features/dashboard/TodayPage'
+import OnboardingGate from './OnboardingGate'
 const OnboardingPage = lazy(() => import('../features/onboarding/OnboardingPage'))
 const ProfilePage = lazy(() => import('../features/profile/ProfilePage'))
 const PlanPage = lazy(() => import('../features/plan/PlanPage'))
@@ -22,9 +23,7 @@ const RoutineEditorPage = lazy(() => import('../features/routines/RoutineEditorP
 const ExerciseLibraryPage = lazy(() => import('../features/exercises/ExerciseLibraryPage'))
 const ExerciseDetailPage = lazy(() => import('../features/exercises/ExerciseDetailPage'))
 const CustomExercisePage = lazy(() => import('../features/exercises/CustomExercisePage'))
-const ProgressPage = lazy(() =>
-  import('../features/foundation/FoundationPages').then((m) => ({ default: m.ProgressPage })),
-)
+const ProgressPage = lazy(() => import('../features/progress/ProgressPage'))
 const SettingsPage = lazy(() =>
   import('../features/foundation/FoundationPages').then((m) => ({ default: m.SettingsPage })),
 )
@@ -112,7 +111,14 @@ export default function App() {
             <Route path="/register" element={<PublicRoute />} />
             <Route path="/forgot-password" element={<PublicRoute />} />
             <Route element={<RequireAccount />}>
-              <Route path="/onboarding" element={<OnboardingPage />} />
+              <Route
+                path="/onboarding"
+                element={
+                  <OnboardingGate>
+                    <OnboardingPage />
+                  </OnboardingGate>
+                }
+              />
               <Route element={<RequireOnboarding />}>
                 <Route
                   element={

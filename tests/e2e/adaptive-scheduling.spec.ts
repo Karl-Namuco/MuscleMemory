@@ -104,7 +104,7 @@ test('Adaptive inputs preserve restrictions, alternative identity and offline co
   let networkTransition = false
   page.on('pageerror', (error) => {
     const interruptedEmulatorRequest =
-      /^\/127\.0\.0\.1:(8080\/google\.firestore\.v1\.Firestore\/(Listen|Write)\/channel\?.*|9099\/identitytoolkit\.googleapis\.com\/v1\/accounts:lookup\?key=demo-api-key) due to access control checks\.$/.test(
+      /^\/127\.0\.0\.1:((?:8080|5173)\/google\.firestore\.v1\.Firestore\/(Listen|Write)\/channel\?.*|9099\/identitytoolkit\.googleapis\.com\/v1\/accounts:lookup\?key=demo-api-key) due to access control checks\.$/.test(
         error.message,
       )
     if (

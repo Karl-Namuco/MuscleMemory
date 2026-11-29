@@ -1,11 +1,33 @@
-import { defineConfig } from 'vite'
+import { Agent } from 'node:http'
+import { defineConfig, type ProxyOptions } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
+const firestoreEmulatorProxy: ProxyOptions = {
+  target: 'http://127.0.0.1:8080',
+  changeOrigin: true,
+  agent: new Agent({ keepAlive: false }),
+  configure(proxy) {
+    proxy.on('proxyRes', (upstream, _request, response) => {
+      // Keep emulator streams intact while avoiding reused browser sockets.
+      upstream.headers.connection = 'close'
+      delete upstream.headers['keep-alive']
+      response.shouldKeepAlive = false
+    })
+  },
+}
+
 export default defineConfig({
   server: {
     watch: { ignored: ['**/playwright-report/**', '**/test-results/**', '**/.firebase/**'] },
+    proxy:
+      process.env.VITE_FIREBASE_EMULATOR_PROXY === 'true'
+        ? {
+            '/google.firestore.v1.Firestore': firestoreEmulatorProxy,
+            '/v1/projects': firestoreEmulatorProxy,
+          }
+        : undefined,
   },
   plugins: [
     react(),
