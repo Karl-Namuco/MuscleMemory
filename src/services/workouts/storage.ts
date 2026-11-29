@@ -5,6 +5,8 @@ import type { WorkoutSession } from '../../types/workout'
 import type { RollingProgress } from '../../types/scheduling'
 import type { FixedSchedule } from '../../types/fixedScheduling'
 import { fixedScheduleSchema } from '../../schemas/fixedScheduling'
+import type { AdaptiveProgress } from '../../types/adaptiveScheduling'
+import { adaptiveCursorSchema } from '../../schemas/adaptiveScheduling'
 
 export interface WorkoutState {
   id: 'current'
@@ -17,6 +19,7 @@ export interface WorkoutState {
   previousMutationId: string | null
   activeSessionId: string | null
   rollingProgress?: RollingProgress
+  adaptiveProgress?: AdaptiveProgress
 }
 
 export interface WorkoutAttempt {
@@ -58,6 +61,7 @@ export const workoutStateSchema = z
     mutationId: identifier,
     previousMutationId: identifier.nullable(),
     activeSessionId: identifier.nullable(),
+    adaptiveProgress: z.record(identifier, adaptiveCursorSchema).optional(),
     rollingProgress: z
       .record(
         identifier,

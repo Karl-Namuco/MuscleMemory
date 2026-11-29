@@ -127,7 +127,8 @@ export function SettingsPage() {
                 <Dialog.Title>Your training setup, ready.</Dialog.Title>
                 <Dialog.Description>
                   Build routines and splits, log your actual sets, resume an interrupted workout,
-                  and review saved sessions. Adaptive scheduling, detailed analytics, complete data
+                  and review saved sessions. Adaptive recommendations use your available time,
+                  equipment, recent training and recovery inputs. Detailed analytics, complete data
                   export, and account deletion are coming later.
                 </Dialog.Description>
                 <Dialog.Close asChild>

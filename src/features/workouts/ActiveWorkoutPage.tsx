@@ -4,6 +4,7 @@ import { ArrowLeft, Check, Flag, Plus, Repeat2, Timer, Trash2, X } from 'lucide-
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { canCompleteFixed } from '../../domain/scheduling/fixed'
 import { canAdvanceRolling, isPartialWorkout } from '../../domain/scheduling/rolling'
+import { canAdvanceAdaptive } from '../../domain/scheduling/adaptive'
 import {
   createPlannedSet,
   TRACKING_LABELS,
@@ -99,6 +100,8 @@ function WorkoutEditor({ initial }: { initial: WorkoutSession }) {
     status: 'completed',
     completionKey: session.id,
     endedAt: now,
+    updatedAt: Math.max(session.updatedAt, now),
+    timerEndAt: null,
     countsForSplit: true,
   }
   const canCountForSplit =
@@ -111,7 +114,9 @@ function WorkoutEditor({ initial }: { initial: WorkoutSession }) {
           ) ?? null,
           activeSplit,
         )
-      : canAdvanceRolling(completedCandidate, activeSplit, workouts.rollingProgress))
+      : session.adaptiveContext
+        ? canAdvanceAdaptive(completedCandidate, activeSplit, workouts.adaptiveProgress)
+        : canAdvanceRolling(completedCandidate, activeSplit, workouts.rollingProgress))
   const restRemaining =
     session.timerEndAt === null ? 0 : Math.max(0, Math.ceil((session.timerEndAt - now) / 1000))
 
@@ -703,7 +708,9 @@ function WorkoutEditor({ initial }: { initial: WorkoutSession }) {
                   <p>
                     {resolvingTraining
                       ? 'Split progress will be checked after your training plan finishes loading or synchronizing. Choose whether to count this partial workout when it can be checked.'
-                      : 'This is a partial workout. Your split stays on this slot unless you choose to count it.'}
+                      : session.adaptiveContext?.adapted
+                        ? 'Optional exercises were omitted to fit today’s inputs. Choose whether this shorter workout counts toward your split.'
+                        : 'This is a partial workout. Your split stays on this slot unless you choose to count it.'}
                   </p>
                   <label>
                     <input

@@ -1,18 +1,18 @@
 # Recommendation engine design
 
-Status: Rolling scheduling and the initial Fixed calendar are implemented. Today and Train display the next eligible workout for either mode. Adaptive scoring, richer availability, and time adaptation remain planned; Phase 4 is not complete.
+Status: Rolling, Fixed and initial Adaptive scheduling are implemented on Today and Train. Repeat/reset overrides remain future Phase 4 work.
 
-The [Rolling module](../src/domain/scheduling/rolling.ts) uses plain-data inputs and outputs, independent of React, Firebase, and browser APIs. Its split, routines, saved cursor, current instant, and account timezone determine the result. The future Adaptive engine will add versioned scoring and stable tie-breaking so identical inputs continue to produce identical results.
+The [Rolling module](../src/domain/scheduling/rolling.ts) and [Adaptive module](../src/domain/scheduling/adaptive.ts) use plain-data inputs and outputs, independent of React, Firebase and browser APIs. The supplied instant and timezone determine calendar behavior. Adaptive version 1 uses deterministic scoring with stable ID tie-breaking.
 
 ## Scheduling modes
 
-| Mode     | Status      | Behavior                                                                                                          |
-| -------- | ----------- | ----------------------------------------------------------------------------------------------------------------- |
-| Fixed    | Implemented | A 28-day calendar with dated occurrences and explicit move, swap, and skip actions                                |
-| Rolling  | Implemented | Continue the ordered split after the last qualifying completion, regardless of missed days or week boundaries     |
-| Adaptive | Planned     | Compare feasible workouts using split continuity, recent training, availability, recovery, goals, and preferences |
+| Mode     | Status      | Behavior                                                                                                              |
+| -------- | ----------- | --------------------------------------------------------------------------------------------------------------------- |
+| Fixed    | Implemented | A 28-day calendar with dated occurrences and explicit move, swap, and skip actions                                    |
+| Rolling  | Implemented | Continue the ordered split after the last qualifying completion, regardless of missed days or week boundaries         |
+| Adaptive | Implemented | Rank feasible unfinished workouts using continuity, performed training, availability, soreness, goals and preferences |
 
-For example, completing Push and missing two days still leaves Pull next in Rolling mode. A future Adaptive mode may propose a shorter Pull session if it fits the available time and constraints, with an explanation of the factors behind that proposal.
+For example, completing Push and missing two days still leaves Pull next in Rolling mode. Adaptive may propose a shorter Pull session by omitting optional exercises, or rank an unfinished alternative higher based on recent work and today's inputs. Earlier unfinished slots remain in the current cycle.
 
 ## Current Rolling scheduling
 
@@ -38,24 +38,28 @@ Each start freezes `fixedContext` with the schedule ID, generation ID, occurrenc
 
 Changing an occurrence, regenerating the calendar, or editing/deactivating the split invalidates the old completion token. History can still be saved without completing the changed occurrence. Creating the next calendar is explicit: a replacement confirmation warns that unresolved dates will be replaced and the split starts from its first slot. Completed workout history stays available. The initial calendar does not automatically extend beyond its 28-day window.
 
-## Planned Adaptive pipeline
+## Current Adaptive pipeline
 
 1. Validate preferences, history, date/timezone context, and the requested time budget.
-2. Resolve dated occurrences and the current split position.
+2. Resolve unfinished slot identities in the current split revision and planned rest availability.
 3. Calculate actual muscle exposure from performed sets.
-4. Estimate recovery from workload, elapsed time, and optional soreness inputs.
+4. Apply recent-work penalties and reported soreness without treating either as recovery clearance.
 5. Generate candidate workouts and apply hard equipment/exercise constraints.
 6. Adapt each candidate to a realistic duration, including warm-up, rest, and setup.
 7. Score feasible candidates and apply stable tie-breaking.
-8. Return a recommendation, alternatives, contributing reasons, and proposed schedule changes.
+8. Return ranked choices, contributing reasons and exact optional omissions.
 
-Duration adjustment removes optional accessories before essential movements. If no reasonable session fits, the result should offer a suitable alternative or rest. It must not silently compress rest or invent an achievable duration.
+Duration includes warm-up, setup, sets and rest. Adaptation removes blocked optional entries, then removes optional entries with the largest time savings until the plan fits. Essential sets and rest are preserved; singleton supersets become ordinary entries. If essentials cannot fit, the candidate is unavailable. No exercises or load progression are invented, and the saved routine is unchanged.
 
-Explanations come from contributing factors, for example: “Pull is next in your split; removing two optional accessories brings the estimate within 45 minutes.” Recovery labels remain qualitative, such as “Recently trained,” “Likely ready,” and “Insufficient data.” Missing soreness is unknown. Pain/injury inputs must be handled separately from ordinary soreness.
+Only checked sets in completed or ended-early sessions contribute exposure. Warmups count at 0.25, primary muscles at 1 and secondary muscles at 0.5. Recent-work penalties use a 48-hour window (72 hours for conservative preferences), with seven-day muscle coverage, saved priorities, favorites and modest goal bonuses. A break of at least 21 days favors shorter existing plans without catch-up volume. Missing soreness remains unknown. High soreness and separately selected muscles to avoid exclude any exercise involving those muscles, including secondary involvement. Unavailable equipment and excluded exercises also remain hard constraints after a rest-day override.
+
+Inputs are stored per account and local date in tab session storage and do not change profile preferences. Planned rest and fixed weekday availability require explicit confirmation before choices appear; starting remains a separate action. The provider recomputes choices from the current plan, preferences, history and progress before accepting the chosen slot. The workout freezes its request, version, estimate, omitted entry IDs and reasons in immutable `adaptiveContext`.
+
+`adaptiveProgress` is separate from `rollingProgress` and keyed by split ID. It stores the split revision, sequence, last completion and exact slot IDs completed in the current cycle. An alternative consumes only its own slot, including repeated routines under distinct slot IDs. The completed-slot list resets only after every training slot is covered. Revision changes begin a new cycle. Completion, cursor update and active-pointer clearing use the existing atomic checkpoint pipeline. A shortened Adaptive plan requires the initially unchecked count choice, even when all retained sets are performed.
 
 ## Progression and overrides
 
-Rolling advancement follows the qualification rules above. A long absence leaves the next slot intact and does not accumulate catch-up sessions. A future Adaptive flow may offer a manageable restart based on the user's constraints and recent training.
+Rolling advancement follows the qualification rules above. A long absence preserves unfinished slots and does not accumulate catch-up sessions. Adaptive's restart factor favors a shorter feasible saved plan.
 
 Fixed calendars implement explicit move, swap, and skip actions with revision and occurrence-version checks. Rolling repeat/skip/swap/reset controls and richer override history remain future work; a library workout remains standalone. Historical corrections will invalidate affected analytics and recommendations. Progressive-overload suggestions will require repeated eligible performance and remain user-editable.
 
@@ -63,4 +67,4 @@ Fixed calendars implement explicit move, swap, and skip actions with revision an
 
 Current Rolling checks cover missed days, local-calendar rest dates and boundaries, partial planned coverage, duplicate/stale completion, standalone sessions, split edits and switching, offline recovery, and deterministic selection. See [testing](./testing.md) for executed checks and limitations.
 
-Fixed checks cover calendar generation and edits, frozen occurrence identity, timezone/week boundaries, partial inclusion, and offline completion. Remaining validation must cover future Rolling reset/override controls, Adaptive constraints, excluded equipment/exercises, insufficient history, impossible time budgets, and scoring explanations. Validate each future explanation against the factors that actually contributed to its score.
+Fixed checks cover calendar generation and edits, frozen occurrence identity, timezone/week boundaries, partial inclusion and offline completion. Adaptive checks cover constraints, insufficient history, impossible time budgets, scoring factors, rest boundaries, slot holes and cycle reset, immutable inputs, partial inclusion and offline recovery. History is bounded to the latest 200 changed sessions. Future overrides and broader analytics require additional validation.

@@ -14,6 +14,8 @@ import {
 import type { WorkoutCheckpoint } from '../src/services/workouts/storage'
 import type { Routine, TrainingSplit } from '../src/types/training'
 import type { WorkoutSession } from '../src/types/workout'
+import { defaultPreferences, EQUIPMENT, type UserPreferences } from '../src/types/profile'
+import { defaultAdaptiveRequest } from '../src/domain/scheduling/adaptive'
 
 interface Reference {
   path: string
@@ -37,6 +39,8 @@ interface PendingCommit {
 
 const mock = vi.hoisted(() => ({
   uid: 'owner-a',
+  preferences: null as UserPreferences | null,
+  accountPending: false,
   routines: [] as Routine[],
   splits: [] as TrainingSplit[],
   fixedSchedules: [] as FixedSchedule[],
@@ -55,11 +59,20 @@ const mock = vi.hoisted(() => ({
 }))
 
 vi.mock('../src/services/auth/AuthProvider', () => ({
-  useAuth: () => ({ user: { uid: mock.uid }, status: 'ready' }),
+  useAuth: () => ({
+    user: { uid: mock.uid },
+    status: 'ready',
+    account: {
+      profile: { uid: mock.uid },
+      preferences: mock.preferences,
+      hasPendingWrites: mock.accountPending,
+    },
+  }),
 }))
 vi.mock('../src/services/training/TrainingProvider', () => ({
   useTraining: () => ({
     routines: mock.routines,
+    exercises: EXERCISES,
     splits: mock.splits,
     fixedSchedules: mock.fixedSchedules,
     activeSplitId: mock.activeSplitId,
@@ -232,6 +245,8 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-11-25T10:00:00Z'))
   mock.uid = 'owner-a'
+  mock.preferences = { ...defaultPreferences(), timeZone: 'UTC', equipment: [...EQUIPMENT] }
+  mock.accountPending = false
   mock.routines = [routine()]
   mock.splits = []
   mock.fixedSchedules = []
@@ -708,6 +723,346 @@ describe('Rolling workout coordination', () => {
     })
     await advance()
     expect(sessionWrite(3).countsForSplit).toBe(false)
+  })
+})
+
+function enableAdaptive() {
+  const base = routine()
+  const split: TrainingSplit = {
+    id: 'adaptive-split',
+    ownerId: mock.uid,
+    createdAt: base.createdAt,
+    updatedAt: base.updatedAt,
+    archived: false,
+    schemaVersion: 1,
+    revision: 1,
+    mutationId: 'adaptive-mutation',
+    previousMutationId: null,
+    name: 'Adaptive strength',
+    description: '',
+    mode: 'adaptive',
+    slots: [
+      { id: 'first-slot', label: 'First', routineId: base.id, isRestDay: false },
+      { id: 'second-slot', label: 'Second', routineId: base.id, isRestDay: false },
+    ],
+  }
+  mock.splits = [split]
+  mock.activeSplitId = split.id
+  return split
+}
+
+function adaptiveOptions(slotId = 'first-slot', sequence = 0) {
+  return {
+    scheduled: true,
+    adaptive: {
+      splitId: 'adaptive-split',
+      slotId,
+      sequence,
+      splitRevision: 1,
+      request: defaultAdaptiveRequest(mock.preferences!),
+    },
+  }
+}
+
+describe('Adaptive workout coordination', () => {
+  it('recomputes constraints and freezes the validated explanation instead of trusting the supplied plan', async () => {
+    enableAdaptive()
+    const optional = {
+      ...createRoutineExercise(EXERCISES.find((exercise) => exercise.equipment === 'Dumbbell')!),
+      optional: true,
+    }
+    mock.routines[0].exercises.push(optional)
+    render(tree())
+    await settle()
+    const options = adaptiveOptions()
+    options.adaptive.request.equipment = ['Barbell']
+    const forged = { ...mock.routines[0], exercises: [] }
+    await act(async () => {
+      await api().startWorkout(forged, options)
+    })
+    const session = api().activeSession!
+    expect(session.exercises).toHaveLength(1)
+    expect(session.exercises[0].id).toBe(mock.routines[0].exercises[0].id)
+    expect(session.adaptiveContext).toMatchObject({
+      adapted: true,
+      removedExerciseIds: [optional.id],
+    })
+    const frozen = structuredClone(session.adaptiveContext)
+    options.adaptive.request.equipment.push('Machine')
+    const edited = structuredClone(session)
+    edited.adaptiveContext!.reasons = ['Forged explanation']
+    edited.adaptiveContext!.adapted = false
+    edited.adaptiveContext!.removedExerciseIds = []
+    await act(async () => {
+      await api().saveWorkout(edited)
+    })
+    expect(api().activeSession!.adaptiveContext).toEqual(frozen)
+    expect(mock.routines[0].exercises).toHaveLength(2)
+  })
+
+  it('rejects stale tokens and hard constraints without creating a checkpoint', async () => {
+    enableAdaptive()
+    render(tree())
+    await settle()
+    const stale = adaptiveOptions('second-slot', 1)
+    await expect(api().startWorkout(mock.routines[0], stale)).rejects.toThrow(
+      'recommendation changed',
+    )
+    const blocked = adaptiveOptions()
+    blocked.adaptive.request.avoidMuscles = [
+      ...mock.routines[0].exercises[0].exerciseSnapshot.primaryMuscles,
+    ]
+    blocked.adaptive.request.allowRestDay = true
+    await expect(
+      api().startWorkout(mock.routines[0], { ...blocked, allowEarly: true }),
+    ).rejects.toThrow('recommendation changed')
+    const invalid = adaptiveOptions()
+    invalid.adaptive.request.timeBudgetMinutes = 0
+    await expect(api().startWorkout(mock.routines[0], invalid)).rejects.toThrow()
+    expect(mock.persisted.size).toBe(0)
+  })
+
+  it('rechecks the latest preferences after a queued start waits for storage', async () => {
+    enableAdaptive()
+    const view = render(tree())
+    await settle()
+    let release!: () => void
+    mock.delayClear = () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    let clearing!: Promise<void>
+    let starting!: Promise<unknown>
+    await act(async () => {
+      clearing = api().clearUnreadableRecovery()
+      for (let i = 0; i < 5; i++) await Promise.resolve()
+      starting = api()
+        .startWorkout(mock.routines[0], adaptiveOptions())
+        .catch((failure: unknown) => failure)
+    })
+    mock.preferences = {
+      ...mock.preferences!,
+      excludedExercises: [mock.routines[0].exercises[0].exerciseId],
+    }
+    view.rerender(tree())
+    await act(async () => {
+      release()
+      await clearing
+    })
+    const failure = await starting
+    expect(failure).toBeInstanceOf(Error)
+    expect(mock.persisted.size).toBe(0)
+  })
+
+  it('requires explicit rest-day intent and current synchronized preferences', async () => {
+    enableAdaptive()
+    mock.preferences!.restDays = [new Date().getUTCDay()]
+    const view = render(tree())
+    await settle()
+    await expect(api().startWorkout(mock.routines[0], adaptiveOptions())).rejects.toThrow(
+      'recommendation changed',
+    )
+    const options = adaptiveOptions()
+    options.adaptive.request.allowRestDay = true
+    await expect(api().startWorkout(mock.routines[0], options)).rejects.toThrow('Confirm training')
+    mock.accountPending = true
+    view.rerender(tree())
+    await expect(
+      api().startWorkout(mock.routines[0], { ...options, allowEarly: true }),
+    ).rejects.toThrow('preferences')
+    mock.accountPending = false
+    view.rerender(tree())
+    await act(async () => {
+      await api().startWorkout(mock.routines[0], { ...options, allowEarly: true })
+    })
+    expect(api().activeSession!.adaptiveContext!.request.allowRestDay).toBe(true)
+  })
+
+  it('rejects a selection from a different active split with identical slots, revision and routine', async () => {
+    const split = enableAdaptive()
+    const options = adaptiveOptions()
+    mock.splits.push({ ...split, id: 'other-adaptive-split' })
+    const view = render(tree())
+    await settle()
+    mock.activeSplitId = 'other-adaptive-split'
+    view.rerender(tree())
+    await expect(api().startWorkout(mock.routines[0], options)).rejects.toThrow(
+      'recommendation changed',
+    )
+    expect(mock.persisted.size).toBe(0)
+  })
+
+  it('completes an alternative without skipping the first slot, then resets only when the cycle is covered', async () => {
+    enableAdaptive()
+    render(tree())
+    await settle()
+    await act(async () => {
+      await api().startWorkout(mock.routines[0], adaptiveOptions('second-slot'))
+    })
+    await advance()
+    await confirm(0)
+    const second = performed()
+    await act(async () => {
+      await api().finishWorkout(second, 'completed')
+    })
+    await advance()
+    expect(sessionWrite(1).countsForSplit).toBe(true)
+    expect(
+      mock.commits[1].writes.find((write) => write.path.endsWith('/workoutState/current'))!.value,
+    ).toMatchObject({
+      activeSessionId: null,
+      adaptiveProgress: { 'adaptive-split': { sequence: 1, completedSlotIds: ['second-slot'] } },
+    })
+    await confirm(1)
+    expect(api().rollingProgress).toEqual({})
+    await advance(10)
+    await expect(
+      api().startWorkout(mock.routines[0], adaptiveOptions('second-slot', 1)),
+    ).rejects.toThrow('recommendation changed')
+    await act(async () => {
+      await api().startWorkout(mock.routines[0], adaptiveOptions('first-slot', 1))
+    })
+    await advance()
+    await confirm(2)
+    await act(async () => {
+      await api().finishWorkout(performed(), 'completed')
+    })
+    await advance()
+    await confirm(3)
+    expect(api().adaptiveProgress['adaptive-split']).toMatchObject({
+      sequence: 2,
+      completedSlotIds: [],
+    })
+    await act(async () => {
+      await api().finishWorkout(second, 'completed')
+    })
+    await advance()
+    expect(mock.commits).toHaveLength(4)
+  })
+
+  it.each([undefined, false, true])(
+    'counts a fully performed adapted plan only with explicit choice: %s',
+    async (choice) => {
+      enableAdaptive()
+      const optional = {
+        ...createRoutineExercise(EXERCISES.find((exercise) => exercise.equipment === 'Dumbbell')!),
+        optional: true,
+      }
+      mock.routines[0].exercises.push(optional)
+      render(tree())
+      await settle()
+      const options = adaptiveOptions()
+      options.adaptive.request.equipment = ['Barbell']
+      await act(async () => {
+        await api().startWorkout(mock.routines[0], options)
+      })
+      await advance()
+      await confirm(0)
+      const session = performed()
+      const context = structuredClone(session.adaptiveContext)
+      delete session.adaptiveContext
+      await act(async () => {
+        await api().finishWorkout(
+          session,
+          'completed',
+          choice === undefined ? undefined : { countForSplit: choice },
+        )
+      })
+      await advance()
+      expect(sessionWrite(1).adaptiveContext).toEqual(context)
+      expect(sessionWrite(1).countsForSplit).toBe(choice === true)
+      await confirm(1)
+      expect(api().adaptiveProgress['adaptive-split']?.sequence ?? 0).toBe(choice === true ? 1 : 0)
+    },
+  )
+
+  it('recovers an offline terminal checkpoint before its initial cloud write without double advancement', async () => {
+    enableAdaptive()
+    mock.offline = true
+    const view = render(tree())
+    await settle()
+    await act(async () => {
+      await api().startWorkout(mock.routines[0], adaptiveOptions('second-slot'))
+    })
+    await act(async () => {
+      await api().finishWorkout(performed(), 'completed')
+    })
+    expect(api().adaptiveProgress['adaptive-split'].sequence).toBe(1)
+    view.unmount()
+    await settle()
+    render(tree())
+    await settle()
+    await advance(1500)
+    expect(sessionWrite(0).status).toBe('active')
+    expect(sessionWrite(0).countsForSplit).toBe(false)
+    await confirm(0)
+    await advance(1500)
+    expect(sessionWrite(1).countsForSplit).toBe(true)
+    await confirm(1)
+    expect(api().adaptiveProgress['adaptive-split']).toMatchObject({
+      sequence: 1,
+      completedSlotIds: ['second-slot'],
+    })
+    expect(mock.persisted.size).toBe(0)
+  })
+
+  it.each(['loading', 'pending', 'error'] as const)(
+    'retains inclusion intent while training is %s',
+    async (condition) => {
+      enableAdaptive()
+      const view = render(tree())
+      await settle()
+      await act(async () => {
+        await api().startWorkout(mock.routines[0], adaptiveOptions())
+      })
+      await advance()
+      await confirm(0)
+      mock.trainingLoading = condition === 'loading'
+      mock.trainingPending = condition === 'pending'
+      mock.trainingError = condition === 'error' ? 'Unavailable' : null
+      view.rerender(tree())
+      await act(async () => {
+        await api().finishWorkout(performed(), 'completed')
+      })
+      await advance(1500)
+      expect(api().sessions[0].countsForSplit).toBe(true)
+      expect(mock.commits).toHaveLength(1)
+      mock.trainingLoading = false
+      mock.trainingPending = false
+      mock.trainingError = null
+      view.rerender(tree())
+      await settle()
+      await advance()
+      expect(sessionWrite(1).countsForSplit).toBe(true)
+    },
+  )
+
+  it('keeps performed work but does not count it after a split revision changes', async () => {
+    enableAdaptive()
+    const view = render(tree())
+    await settle()
+    await act(async () => {
+      await api().startWorkout(mock.routines[0], adaptiveOptions())
+    })
+    await advance()
+    await confirm(0)
+    mock.splits = [
+      {
+        ...mock.splits[0],
+        revision: 2,
+        previousMutationId: mock.splits[0].mutationId,
+        mutationId: 'edited',
+      },
+    ]
+    view.rerender(tree())
+    await act(async () => {
+      await api().finishWorkout(performed(), 'completed')
+    })
+    await advance()
+    expect(sessionWrite(1).countsForSplit).toBe(false)
+    expect(sessionWrite(1).exercises[0].sets[0].completedAt).not.toBeNull()
+    await confirm(1)
+    expect(api().adaptiveProgress).toEqual({})
   })
 })
 

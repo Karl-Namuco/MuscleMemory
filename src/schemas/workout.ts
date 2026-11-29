@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { exerciseSnapshotSchema, plannedSetSchema } from './training'
+import { adaptiveContextSchema } from './adaptiveScheduling'
 
 const identifier = z
   .string()
@@ -136,6 +137,7 @@ export const workoutSessionSchema = z
       .nullable(),
     completionKey: identifier.nullable(),
     countsForSplit: z.boolean().optional(),
+    adaptiveContext: adaptiveContextSchema.optional(),
     fixedContext: z
       .strictObject({
         scheduleId: identifier,
@@ -146,6 +148,15 @@ export const workoutSessionSchema = z
       .optional(),
   })
   .superRefine((session, context) => {
+    if (
+      session.adaptiveContext &&
+      (session.fixedContext || session.splitContext?.sequence === undefined)
+    )
+      context.addIssue({
+        code: 'custom',
+        path: ['adaptiveContext'],
+        message: 'Adaptive workouts require a split sequence and cannot have calendar context.',
+      })
     if (
       session.countsForSplit === true &&
       (session.status !== 'completed' ||

@@ -277,6 +277,17 @@ service cloud.firestore {
         && (!exists(parentPath) || (get(parentPath).data.status == 'active' && get(parentPath).data.mutationId != parent.mutationId))
         && workoutEntries(value.exercises);
     }
+    function validAdaptiveProofPage(value, uid, sessionId) {
+      let parentPath = /databases/$(database)/documents/users/$(uid)/workoutSessions/$(sessionId);
+      let parent = getAfter(parentPath).data;
+      return value.keys().hasOnly(['ownerId', 'sessionId', 'revision', 'mutationId', 'exercises'])
+        && value.ownerId == uid && value.sessionId == sessionId && parent.ownerId == uid
+        && value.mutationId == parent.mutationId && value.revision == parent.revision
+        && get(parentPath).data.status == 'active' && get(parentPath).data.mutationId != parent.mutationId
+        && value.exercises == [] && parent.get('adaptiveContext', null) != null
+        && parent.status == 'completed' && parent.get('countsForSplit', false)
+        && validAdaptivePage(parent);
+    }
     function workoutSplitContext(value) {
       return value == null || (value.keys().hasOnly(['splitId', 'splitRevision', 'slotId', 'sequence'])
         && value.splitId.matches('^[A-Za-z0-9_-]{1,128}$')
@@ -292,8 +303,29 @@ service cloud.firestore {
         && value.occurrenceId.matches('^[A-Za-z0-9_-]{1,128}$')
         && value.occurrenceVersion is int && value.occurrenceVersion >= 1);
     }
+    function workoutAdaptiveContext(value) {
+      return value == null || (value.keys().hasOnly(['version', 'request', 'adapted', 'estimatedMinutes', 'removedExerciseIds', 'reasons'])
+        && value.keys().size() == 6 && value.version == 1 && value.adapted is bool
+        && value.estimatedMinutes is int && value.estimatedMinutes >= 1 && value.estimatedMinutes <= 240
+        && value.removedExerciseIds is list && value.removedExerciseIds.size() <= 20
+        && value.removedExerciseIds.toSet().size() == value.removedExerciseIds.size()
+        && value.adapted == (value.removedExerciseIds.size() > 0)
+        // Strict runtime schemas validate each bounded reason and removed ID.
+        // Keep the rule budget available for lifecycle and scheduling checks.
+        && value.reasons is list && value.reasons.size() <= 10);
+    }
+    function workoutAdaptiveRequest(value) {
+      let input = value == null ? {} : value.request;
+      return value == null || (input.keys().hasOnly(['timeBudgetMinutes', 'equipment', 'soreness', 'avoidMuscles', 'allowRestDay'])
+        && input.keys().size() == 5
+        && input.timeBudgetMinutes is int && input.timeBudgetMinutes >= 5 && input.timeBudgetMinutes <= 240
+        && uniqueOptions(input.equipment, ['Barbell', 'Dumbbell', 'Cable', 'Machine', 'Smith machine', 'Bodyweight', 'Resistance band', 'Kettlebell', 'Other'])
+        && input.soreness is map && input.soreness.keys().hasOnly(['Chest', 'Front deltoids', 'Side deltoids', 'Rear deltoids', 'Upper back', 'Lats', 'Lower back', 'Trapezius', 'Biceps', 'Triceps', 'Forearms', 'Quadriceps', 'Hamstrings', 'Glutes', 'Calves', 'Abdominals', 'Obliques'])
+        && input.soreness.values().hasOnly(['none', 'mild', 'moderate', 'high'])
+        && trainingMuscles(input.avoidMuscles) && input.allowRestDay is bool);
+    }
     function validWorkout(value) {
-      return value.keys().hasOnly(['id', 'ownerId', 'schemaVersion', 'revision', 'mutationId', 'previousMutationId', 'createdAt', 'updatedAt', 'status', 'startedAt', 'endedAt', 'elapsedSeconds', 'routineId', 'routineRevision', 'routineName', 'notes', 'exercises', 'splitContext', 'fixedContext', 'completionKey', 'timerEndAt', 'countsForSplit'])
+      return value.keys().hasOnly(['id', 'ownerId', 'schemaVersion', 'revision', 'mutationId', 'previousMutationId', 'createdAt', 'updatedAt', 'status', 'startedAt', 'endedAt', 'elapsedSeconds', 'routineId', 'routineRevision', 'routineName', 'notes', 'exercises', 'splitContext', 'fixedContext', 'adaptiveContext', 'completionKey', 'timerEndAt', 'countsForSplit'])
         && value.status in ['active', 'completed', 'abandoned']
         && value.get('countsForSplit', false) is bool
         && (value.status == 'completed' || !value.get('countsForSplit', false))
@@ -304,6 +336,8 @@ service cloud.firestore {
         && value.routineName.matches('^[\\s\\S]{1,120}$') && stringWithin(value.notes, 0, 2000)
         && workoutSplitContext(value.splitContext)
         && workoutFixedContext(value.get('fixedContext', null))
+        && (value.get('adaptiveContext', null) == null || (value.get('fixedContext', null) == null
+          && value.splitContext != null && 'sequence' in value.splitContext))
         && (value.get('fixedContext', null) == null || (value.splitContext != null
           && value.fixedContext.scheduleId == value.splitContext.splitId && 'sequence' in value.splitContext))
         && (value.status == 'active'
@@ -317,10 +351,14 @@ service cloud.firestore {
       let current = getAfter(/databases/$(database)/documents/users/$(uid)/workoutState/current).data;
       return current.ownerId == uid
         && (value.status == 'active' ? current.activeSessionId == value.id : current.activeSessionId == null)
-        && (!value.get('countsForSplit', false) || countedWorkoutHasProgress(value, current));
+        && (!value.get('countsForSplit', false) || (value.get('adaptiveContext', null) != null
+          ? countedAdaptiveProof(value) : countedWorkoutHasProgress(value, current)));
     }
     function workoutProgress(value) {
       return value.get('rollingProgress', {});
+    }
+    function workoutAdaptiveProgress(value) {
+      return value.get('adaptiveProgress', {});
     }
     function countedWorkoutHasProgress(value, current) {
       let context = value.splitContext;
@@ -373,16 +411,14 @@ service cloud.firestore {
       let progress = after.get(context.splitId, {});
       return get(sessionPath).data.status == 'active'
         && session.status == 'completed' && session.get('countsForSplit', false)
+        && session.get('adaptiveContext', null) == null
         && session.ownerId == uid && context != null && 'sequence' in context
         && split.ownerId == uid && !split.archived && split.mode == 'rolling'
         && split.revision == context.splitRevision
         && getAfter(/databases/$(database)/documents/users/$(uid)/trainingSettings/current).data.activeSplitId == context.splitId
         && after.diff(before).affectedKeys().hasOnly([context.splitId])
-        && progress.keys().hasOnly(['splitRevision', 'sequence', 'lastSlotId', 'lastSessionId', 'completedAt'])
-        && progress.splitRevision is int && progress.splitRevision >= 1
-        && progress.sequence is int && progress.sequence >= 1 && progress.sequence <= 9007199254740991
-        && progress.completedAt is int && progress.completedAt > 0
-        && countedWorkoutHasProgress(session, {'rollingProgress': after})
+        && progress == {'splitRevision': context.splitRevision, 'sequence': context.sequence + 1,
+          'lastSlotId': context.slotId, 'lastSessionId': session.id, 'completedAt': session.endedAt}
         && rollingExpectedSlot(split, before.get(context.splitId, null), session)
         && rollingNextSlot(split.slots, rollingSlotIndex(split.slots, context.slotId)).routineId == session.routineId;
     }
@@ -392,18 +428,104 @@ service cloud.firestore {
       return before == after || (resource.data.activeSessionId != null && value.activeSessionId == null
         && validRollingAdvance(uid, resource.data.activeSessionId, before, after));
     }
+    function adaptiveCycleComplete(slots, completed) {
+      let n = slots.size();
+      return (n < 1 || slots[0].isRestDay || slots[0].id in completed)
+        && (n < 2 || slots[1].isRestDay || slots[1].id in completed)
+        && (n < 3 || slots[2].isRestDay || slots[2].id in completed)
+        && (n < 4 || slots[3].isRestDay || slots[3].id in completed)
+        && (n < 5 || slots[4].isRestDay || slots[4].id in completed)
+        && (n < 6 || slots[5].isRestDay || slots[5].id in completed)
+        && (n < 7 || slots[6].isRestDay || slots[6].id in completed)
+        && (n < 8 || slots[7].isRestDay || slots[7].id in completed)
+        && (n < 9 || slots[8].isRestDay || slots[8].id in completed)
+        && (n < 10 || slots[9].isRestDay || slots[9].id in completed)
+        && (n < 11 || slots[10].isRestDay || slots[10].id in completed)
+        && (n < 12 || slots[11].isRestDay || slots[11].id in completed);
+    }
+    function adaptiveExpectedProgress(previous, session) {
+      let context = session.splitContext;
+      let continuing = previous != null && previous.splitRevision == context.splitRevision;
+      let prior = continuing ? previous.completedSlotIds : [];
+      return context.sequence == (continuing ? previous.sequence : 0)
+        && (!continuing || (session.endedAt >= previous.completedAt && session.id != previous.lastSessionId))
+        && !(context.slotId in prior);
+    }
+    function countedAdaptiveProof(session) {
+      let page = getAfter(/databases/$(database)/documents/users/$(session.ownerId)/workoutSessions/$(session.id)/validationPages/adaptive).data;
+      // The independent proof-page rule verifies cycle coverage for this exact
+      // terminal mutation, leaving room for twenty exercise snapshots here.
+      return page.mutationId == session.mutationId && page.revision == session.revision;
+    }
+    function validAdaptivePage(session) {
+      let current = getAfter(/databases/$(database)/documents/users/$(session.ownerId)/workoutState/current).data;
+      let context = session.splitContext;
+      let progress = workoutAdaptiveProgress(current).get(context.splitId, {});
+      return progress == {'splitRevision': context.splitRevision, 'sequence': context.sequence + 1,
+          'lastSlotId': context.slotId, 'lastSessionId': session.id, 'completedAt': session.endedAt,
+          'completedSlotIds': progress.completedSlotIds}
+        && adaptiveCycleProof(session, progress);
+    }
+    function adaptiveCycleProof(session, progress) {
+      let context = session.splitContext;
+      let previous = workoutAdaptiveProgress(get(/databases/$(database)/documents/users/$(session.ownerId)/workoutState/current).data).get(context.splitId, null);
+      let split = getAfter(/databases/$(database)/documents/users/$(session.ownerId)/splits/$(context.splitId)).data;
+      let consumed = (previous != null && previous.splitRevision == context.splitRevision ? previous.completedSlotIds : []).concat([context.slotId]);
+      // This proof and the state's sequence/slot checks run independently in the
+      // same batch, each within Firestore's per-write expression budget.
+      return progress.completedSlotIds == (adaptiveCycleComplete(split.slots, consumed) ? [] : consumed);
+    }
+    function validAdaptiveAdvance(uid, id, before, after) {
+      let sessionPath = /databases/$(database)/documents/users/$(uid)/workoutSessions/$(id);
+      let session = getAfter(sessionPath).data;
+      let context = session.splitContext;
+      let split = getAfter(/databases/$(database)/documents/users/$(uid)/splits/$(context.splitId)).data;
+      let progress = after.get(context.splitId, {});
+      let index = rollingSlotIndex(split.slots, context.slotId);
+      return get(sessionPath).data.status == 'active'
+        && session.status == 'completed' && session.get('countsForSplit', false)
+        && session.get('adaptiveContext', null) != null && session.get('fixedContext', null) == null
+        && session.ownerId == uid && context != null && 'sequence' in context
+        && split.ownerId == uid && !split.archived && split.mode == 'adaptive'
+        && split.revision == context.splitRevision
+        && getAfter(/databases/$(database)/documents/users/$(uid)/trainingSettings/current).data.activeSplitId == context.splitId
+        && after.diff(before).affectedKeys().hasOnly([context.splitId])
+        // Exact-map equality binds every cursor field to this completed session;
+        // the session's own schema bounds the frozen revision and sequence.
+        && progress == {'splitRevision': context.splitRevision, 'sequence': context.sequence + 1,
+          'lastSlotId': context.slotId, 'lastSessionId': session.id, 'completedAt': session.endedAt,
+          'completedSlotIds': progress.completedSlotIds}
+        && index >= 0 && !split.slots[index].isRestDay && split.slots[index].routineId == session.routineId
+        && adaptiveExpectedProgress(before.get(context.splitId, null), session);
+    }
+    function canChangeWorkoutAdaptiveProgress(value, uid) {
+      let before = workoutAdaptiveProgress(resource.data);
+      let after = workoutAdaptiveProgress(value);
+      return before == after || (resource.data.activeSessionId != null && value.activeSessionId == null
+        && validAdaptiveAdvance(uid, resource.data.activeSessionId, before, after));
+    }
     function workoutSnapshotUnchanged(value) {
-      return value.startedAt == resource.data.startedAt && value.routineId == resource.data.routineId
-        && value.routineRevision == resource.data.routineRevision && value.routineName == resource.data.routineName
-        && value.splitContext == resource.data.splitContext
-        && value.get('fixedContext', null) == resource.data.get('fixedContext', null);
+      // Only live logging and lifecycle fields may change. Everything else,
+      // including both optional scheduling snapshots, remains byte-for-byte.
+      return value.diff(resource.data).affectedKeys().hasOnly(['revision', 'mutationId', 'previousMutationId',
+        'updatedAt', 'status', 'endedAt', 'elapsedSeconds', 'timerEndAt', 'notes', 'exercises',
+        'countsForSplit', 'completionKey']);
+    }
+    function validActiveWorkoutPointer(uid, id) {
+      let session = getAfter(/databases/$(database)/documents/users/$(uid)/workoutSessions/$(id)).data;
+      // Starting a session atomically sets this pointer. Validate the frozen
+      // Adaptive request here, where the full session's exercise-proof budget
+      // is not consumed; later workout revisions cannot change this snapshot.
+      return session.status == 'active' && session.ownerId == uid
+        && workoutAdaptiveContext(session.get('adaptiveContext', null))
+        && workoutAdaptiveRequest(session.get('adaptiveContext', null));
     }
     function validWorkoutState(value, uid) {
-      return value.keys().hasOnly(['id', 'ownerId', 'createdAt', 'updatedAt', 'schemaVersion', 'revision', 'mutationId', 'previousMutationId', 'activeSessionId', 'rollingProgress'])
+      return value.keys().hasOnly(['id', 'ownerId', 'createdAt', 'updatedAt', 'schemaVersion', 'revision', 'mutationId', 'previousMutationId', 'activeSessionId', 'rollingProgress', 'adaptiveProgress'])
         && workoutProgress(value) is map
+        && workoutAdaptiveProgress(value) is map
         && (value.activeSessionId == null || (value.activeSessionId.matches('^[A-Za-z0-9_-]{1,128}$')
-          && getAfter(/databases/$(database)/documents/users/$(uid)/workoutSessions/$(value.activeSessionId)).data.status == 'active'
-          && getAfter(/databases/$(database)/documents/users/$(uid)/workoutSessions/$(value.activeSessionId)).data.ownerId == uid));
+          && validActiveWorkoutPointer(uid, value.activeSessionId)));
     }
     function canChangeWorkoutPointer(value, uid) {
       let previous = resource.data.activeSessionId;
@@ -680,17 +802,24 @@ service cloud.firestore {
           allow update: if approved(uid) && request.resource.data.mutationId != resource.data.mutationId
             && validWorkoutPage(request.resource.data, uid, id, pageId);
         }
+        match /validationPages/adaptive {
+          allow read, delete: if false;
+          allow create: if approved(uid) && validAdaptiveProofPage(request.resource.data, uid, id);
+          allow update: if approved(uid) && request.resource.data.mutationId != resource.data.mutationId
+            && validAdaptiveProofPage(request.resource.data, uid, id);
+        }
       }
       match /workoutState/{id} {
         allow get: if approved(uid) && id == 'current';
         allow list, delete: if false;
         allow create: if approved(uid) && id == 'current' && workoutMetadata(request.resource.data, uid, id)
           && trainingCreate(request.resource.data) && validWorkoutState(request.resource.data, uid)
-          && workoutProgress(request.resource.data).size() == 0;
+          && workoutProgress(request.resource.data).size() == 0 && workoutAdaptiveProgress(request.resource.data).size() == 0;
         allow update: if approved(uid) && id == 'current' && workoutMetadata(request.resource.data, uid, id)
           && trainingUpdate(request.resource.data) && validWorkoutState(request.resource.data, uid)
           && canChangeWorkoutPointer(request.resource.data, uid)
-          && canChangeWorkoutProgress(request.resource.data, uid);
+          && canChangeWorkoutProgress(request.resource.data, uid)
+          && canChangeWorkoutAdaptiveProgress(request.resource.data, uid);
       }
     }
     match /{document=**} { allow read, write: if false; }

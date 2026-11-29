@@ -33,6 +33,13 @@ import {
   isPartialWorkout,
 } from '../../domain/scheduling/rolling'
 import type { RollingProgress } from '../../types/scheduling'
+import type { AdaptiveProgress, AdaptiveRequest } from '../../types/adaptiveScheduling'
+import { adaptiveRequestSchema } from '../../schemas/adaptiveScheduling'
+import {
+  advanceAdaptiveProgress,
+  canAdvanceAdaptive,
+  getAdaptiveRecommendation,
+} from '../../domain/scheduling/adaptive'
 import type { Routine } from '../../types/training'
 import type { WorkoutSession } from '../../types/workout'
 import { useAuth } from '../auth/AuthProvider'
@@ -51,8 +58,22 @@ import {
   type WorkoutState,
 } from './storage'
 
+interface StartWorkoutOptions {
+  scheduled?: boolean
+  allowEarly?: boolean
+  fixedOccurrenceId?: string
+  adaptive?: {
+    splitId: string
+    slotId: string
+    sequence: number
+    splitRevision: number
+    request: AdaptiveRequest
+  }
+}
+
 export interface WorkoutData {
   rollingProgress: RollingProgress
+  adaptiveProgress: AdaptiveProgress
   sessions: WorkoutSession[]
   activeSession: WorkoutSession | null
   loading: boolean
@@ -64,10 +85,7 @@ export interface WorkoutData {
   writable: boolean
   rejectedSessions: WorkoutSession[]
   unreadableCount: number
-  startWorkout: (
-    routine: Routine,
-    options?: { scheduled?: boolean; allowEarly?: boolean; fixedOccurrenceId?: string },
-  ) => Promise<string>
+  startWorkout: (routine: Routine, options?: StartWorkoutOptions) => Promise<string>
   saveWorkout: (session: WorkoutSession) => Promise<void>
   finishWorkout: (
     session: WorkoutSession,
@@ -94,6 +112,8 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
   const training = useTraining()
   const trainingLatest = useRef(training)
   trainingLatest.current = training
+  const accountLatest = useRef(account)
+  accountLatest.current = account
   const confirmedCalendars = useRef(new Map<string, FixedSchedule>())
   function currentCalendar(id: string): FixedSchedule | null {
     const observed = trainingLatest.current.fixedSchedules?.find((item) => item.id === id)
@@ -105,6 +125,7 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
   const uid = status === 'ready' ? user?.uid : undefined
   const [sessions, setSessions] = useState<WorkoutSession[]>([])
   const [rollingProgress, setRollingProgress] = useState<RollingProgress>({})
+  const [adaptiveProgress, setAdaptiveProgress] = useState<AdaptiveProgress>({})
   const [activeSession, setActiveSession] = useState<WorkoutSession | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -149,14 +170,18 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
     )
     setSessions(values)
     let progress = state.current?.rollingProgress ?? {}
+    let adaptive = state.current?.adaptiveProgress ?? {}
     for (const checkpoint of checkpoints.current.values()) {
       const split =
         trainingLatest.current.splits.find(
           (item) => item.id === checkpoint.session.splitContext?.splitId,
         ) ?? null
       progress = advanceRollingProgress(checkpoint.session, split, progress)
+      if (split?.id === trainingLatest.current.activeSplitId)
+        adaptive = advanceAdaptiveProgress(checkpoint.session, split, adaptive)
     }
     setRollingProgress(progress)
+    setAdaptiveProgress(adaptive)
     const localActive = [...checkpoints.current.values()].find(
       (item) => item.session.status === 'active',
     )?.session
@@ -365,6 +390,7 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
     setSessions([])
     confirmedCalendars.current.clear()
     setRollingProgress({})
+    setAdaptiveProgress({})
     setActiveSession(null)
     setLoading(Boolean(uid))
     setError(null)
@@ -666,6 +692,7 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
       previousMutationId: previous?.mutationId ?? null,
       activeSessionId,
       ...(previous?.rollingProgress ? { rollingProgress: previous.rollingProgress } : {}),
+      ...(previous?.adaptiveProgress ? { adaptiveProgress: previous.adaptiveProgress } : {}),
     }
   }
   function sync(id: string) {
@@ -749,6 +776,22 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
             updatedAt: Math.max(Date.now(), calendar.updatedAt + 1, value.endedAt ?? 0),
           }) as FixedSchedule
         } else value = { ...value, countsForSplit: false }
+      } else if (
+        changedState &&
+        value.status === 'completed' &&
+        value.countsForSplit &&
+        value.adaptiveContext
+      ) {
+        const split =
+          trainingLatest.current.splits.find(
+            (item) =>
+              item.id === trainingLatest.current.activeSplitId &&
+              item.id === value.splitContext?.splitId,
+          ) ?? null
+        const progress = changedState.adaptiveProgress ?? {}
+        if (canAdvanceAdaptive(value, split, progress))
+          changedState.adaptiveProgress = advanceAdaptiveProgress(value, split, progress)
+        else value = { ...value, countsForSplit: false }
       } else if (changedState && value.status === 'completed' && value.countsForSplit) {
         const split =
           trainingLatest.current.splits.find(
@@ -832,13 +875,12 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
   }
   syncRef.current = sync
 
-  async function startWorkout(
-    routine: Routine,
-    options?: { scheduled?: boolean; allowEarly?: boolean; fixedOccurrenceId?: string },
-  ) {
+  async function startWorkout(routine: Routine, options?: StartWorkoutOptions) {
     const ownerId = requireOwner()
     return enqueue(async () => {
       const plan = trainingLatest.current
+      if (options?.adaptive && !options.scheduled)
+        throw new Error('Adaptive workouts must start from a current split recommendation.')
       if (
         quarantined.current.length ||
         [...checkpoints.current.values()].some(
@@ -856,12 +898,16 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
         )
       let context: WorkoutSession['splitContext'] = null
       let fixedContext: WorkoutSession['fixedContext']
+      let adaptiveContext: WorkoutSession['adaptiveContext']
+      let selectedRoutine = currentRoutine
       if (options?.scheduled) {
         if (plan.loading || plan.error || plan.hasPendingWrites)
           throw new Error(
             'Wait for your training plan to finish synchronizing before starting its next workout.',
           )
         const split = plan.splits.find((item) => item.id === plan.activeSplitId) ?? null
+        if (options.adaptive && split?.mode !== 'adaptive')
+          throw new Error('Your active split changed. Review its current recommendation.')
         if (split?.mode === 'fixed') {
           const calendar = currentCalendar(split.id)
           const recommendation = getFixedRecommendation(calendar, split, plan.routines, Date.now())
@@ -896,7 +942,70 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
             occurrenceId: occurrence.id,
             occurrenceVersion: occurrence.version,
           }
+        } else if (split?.mode === 'adaptive') {
+          const currentAccount = accountLatest.current
+          if (
+            !currentAccount ||
+            currentAccount.profile.uid !== ownerId ||
+            currentAccount.hasPendingWrites
+          )
+            throw new Error(
+              'Wait for your preferences to finish synchronizing before starting an Adaptive workout.',
+            )
+          if (!options.adaptive)
+            throw new Error(
+              'Review your Adaptive recommendation and today’s inputs before starting.',
+            )
+          const request = adaptiveRequestSchema.parse(options.adaptive.request)
+          if (request.allowRestDay && !options.allowEarly)
+            throw new Error('Confirm training on a rest day before starting.')
+          const history = new Map(cloud.current)
+          for (const checkpoint of checkpoints.current.values())
+            history.set(checkpoint.session.id, checkpoint.session)
+          const recommendation = getAdaptiveRecommendation({
+            split,
+            routines: plan.routines,
+            exercises: plan.exercises,
+            sessions: [...history.values()].filter((session) => session.ownerId === ownerId),
+            progress: state.current?.adaptiveProgress ?? {},
+            preferences: currentAccount.preferences,
+            request,
+            now: Date.now(),
+          })
+          const candidate =
+            recommendation.kind === 'workout'
+              ? recommendation.candidates.find((item) => item.slotId === options.adaptive?.slotId)
+              : undefined
+          if (
+            recommendation.kind !== 'workout' ||
+            !candidate ||
+            recommendation.splitId !== options.adaptive.splitId ||
+            recommendation.sequence !== options.adaptive.sequence ||
+            recommendation.splitRevision !== options.adaptive.splitRevision ||
+            candidate.routine.id !== currentRoutine.id ||
+            candidate.routine.revision !== currentRoutine.revision
+          )
+            throw new Error(
+              'Your Adaptive recommendation changed. Review today’s choices and try again.',
+            )
+          selectedRoutine = candidate.routine
+          context = {
+            splitId: recommendation.splitId,
+            splitRevision: recommendation.splitRevision,
+            slotId: candidate.slotId,
+            sequence: recommendation.sequence,
+          }
+          adaptiveContext = {
+            version: 1,
+            request,
+            adapted: candidate.adapted,
+            estimatedMinutes: candidate.estimatedMinutes,
+            removedExerciseIds: candidate.removedExerciseIds,
+            reasons: candidate.reasons,
+          }
         } else {
+          if (options.adaptive)
+            throw new Error('Your active split changed. Review its current recommendation.')
           const recommendation = getRollingRecommendation(
             split,
             plan.routines,
@@ -920,8 +1029,9 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
         }
       }
       const value = workoutSessionSchema.parse({
-        ...createWorkoutSession(currentRoutine, ownerId, context),
+        ...createWorkoutSession(selectedRoutine, ownerId, context),
         ...(fixedContext ? { fixedContext } : {}),
+        ...(adaptiveContext ? { adaptiveContext } : {}),
       }) as WorkoutSession
       await persist({
         key: `${ownerId}:${value.id}`,
@@ -952,6 +1062,7 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
       const now = Math.max(Date.now(), authoritative.updatedAt)
       const editable = { ...input }
       delete editable.fixedContext
+      delete editable.adaptiveContext
       const value = workoutSessionSchema.parse({
         ...editable,
         id: authoritative.id,
@@ -965,6 +1076,9 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
         routineName: authoritative.routineName,
         splitContext: authoritative.splitContext,
         ...(authoritative.fixedContext ? { fixedContext: authoritative.fixedContext } : {}),
+        ...(authoritative.adaptiveContext
+          ? { adaptiveContext: authoritative.adaptiveContext }
+          : {}),
         startedAt: authoritative.startedAt,
         createdAt: authoritative.createdAt,
         schemaVersion: 1,
@@ -1013,6 +1127,7 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
         )
       const editable = { ...input }
       delete editable.fixedContext
+      delete editable.adaptiveContext
       const source = {
         ...editable,
         id: current.id,
@@ -1022,6 +1137,7 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
         routineName: current.routineName,
         splitContext: current.splitContext,
         ...(current.fixedContext ? { fixedContext: current.fixedContext } : {}),
+        ...(current.adaptiveContext ? { adaptiveContext: current.adaptiveContext } : {}),
         startedAt: current.startedAt,
         createdAt: current.createdAt,
         schemaVersion: 1 as const,
@@ -1048,7 +1164,9 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
         (Boolean(waitingForPlan) ||
           (candidate.fixedContext
             ? canCompleteFixed(candidate, currentCalendar(candidate.fixedContext.scheduleId), split)
-            : canAdvanceRolling(candidate, split, state.current?.rollingProgress ?? {})))
+            : candidate.adaptiveContext
+              ? canAdvanceAdaptive(candidate, split, state.current?.adaptiveProgress ?? {})
+              : canAdvanceRolling(candidate, split, state.current?.rollingProgress ?? {})))
       const checkpoint: WorkoutCheckpoint = row ?? {
         key: `${ownerId}:${input.id}`,
         uid: ownerId,
@@ -1178,6 +1296,7 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
     <WorkoutContext.Provider
       value={{
         rollingProgress,
+        adaptiveProgress,
         sessions,
         activeSession,
         loading,

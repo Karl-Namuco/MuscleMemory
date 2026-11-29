@@ -157,9 +157,12 @@ export function getRollingRecommendation(
  * count consistently; removing actual sets does not shrink the original plan.
  */
 export function isPartialWorkout(session: WorkoutSession): boolean {
-  return session.exercises.some(
-    (entry) =>
-      entry.sets.filter((set) => set.completedAt !== null).length < entry.plannedSets.length,
+  return (
+    Boolean(session.adaptiveContext?.adapted) ||
+    session.exercises.some(
+      (entry) =>
+        entry.sets.filter((set) => set.completedAt !== null).length < entry.plannedSets.length,
+    )
   )
 }
 
@@ -174,6 +177,8 @@ export function canAdvanceRolling(
     !split ||
     split.archived ||
     split.mode !== 'rolling' ||
+    session.adaptiveContext !== undefined ||
+    session.fixedContext !== undefined ||
     session.countsForSplit !== true ||
     session.status !== 'completed' ||
     session.completionKey !== session.id ||

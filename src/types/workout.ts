@@ -1,4 +1,5 @@
 import type { ExerciseSnapshot, PlannedSet } from './training'
+import type { AdaptiveContext } from './adaptiveScheduling'
 
 export type WorkoutStatus = 'active' | 'completed' | 'abandoned'
 
@@ -33,7 +34,7 @@ export interface WorkoutSplitContext {
   splitId: string
   splitRevision: number
   slotId: string
-  /** Expected Rolling completion sequence, frozen when the recommended slot starts. */
+  /** Expected completion sequence, frozen when the recommended slot starts. */
   sequence?: number
 }
 
@@ -60,6 +61,7 @@ export interface WorkoutSession {
   completionKey: string | null
   /** Explicitly recorded on completion; legacy and unscheduled sessions do not advance. */
   countsForSplit?: boolean
+  adaptiveContext?: AdaptiveContext
   fixedContext?: {
     scheduleId: string
     generationId: string

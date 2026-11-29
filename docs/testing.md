@@ -2,9 +2,27 @@
 
 Test files and commands describe repeatable checks. A passing result must be observed from execution; this document does not certify that every check has passed on a particular machine or commit.
 
+## Adaptive scheduling verification on 2026-11-29
+
+Adaptive version 1 adds explained rankings of unfinished split slots, daily time/equipment/soreness/avoidance inputs, optional-only plan adaptation and separate cycle progress. Alternatives preserve unfinished slots. Shortened plans require explicit inclusion even when all retained sets are performed.
+
+Executed checks: 299 unit/component tests across 17 files and all 80 Firestore rules tests across five files passed. ESLint, TypeScript checking, the production build and formatting for changed files passed. The build generated 55 PWA cache entries and retains the existing Firestore SDK chunk-size warning. The repository-wide formatting check still flags two unchanged files: [training helpers](../src/domain/training/helpers.ts) and the [general workout browser test](../tests/e2e/workouts.spec.ts).
+
+The new Adaptive browser workflow passed desktop Chromium (14.4 seconds) and iPhone-sized WebKit (45.4 seconds), including offline completion, exact alternative-slot progress, shortened-plan consent and 320 px overflow checks. Four narrow screenshots were inspected. No browser assertions were relaxed.
+
+The separate existing-flow sweep had 12 passes, four WebKit failures and two existing WebKit concurrency skips. All nine desktop cases passed. The WebKit custom-exercise flow subsequently passed unchanged on a fresh emulator (45.8 seconds), close to the previous committed client/rules comparison (46.5 seconds). Fixed and Rolling still timed out waiting for cloud synchronization in focused reruns. Training's final rerun failed an immediate backend routine-count check after template creation; its earlier sweep timed out on synchronization. Thus the complete browser suite has not passed for this increment.
+
+Failed WebKit traces show repeated upload rewind errors and pending Write requests without response headers; no permission denials appeared. Local input/checkpoints remained present in the failure snapshots. This evidence does not establish that every failure predates Adaptive. Temporary emulator transport experiments did not resolve the failures and were reverted. Further WebKit synchronization investigation and physical iPhone checks remain outstanding. All temporary development servers and emulators were stopped after verification.
+
+- [Adaptive domain tests](../tests/adaptive-scheduling.test.ts) cover deterministic scoring, actual checked sets including ended-early sessions, weighted exposure and recovery windows, insufficient history, priorities, long breaks, hard constraints, time trimming, supersets, local calendar availability, exact slot identity, cycle holes and reset.
+- [Adaptive component tests](../tests/adaptive-recommendation.test.tsx) cover daily account/date isolation, malformed or unavailable storage, inputs and restrictions, alternatives, rest confirmation, pending/loading/writer guards, duplicate starts and retry.
+- [Provider tests](../tests/workout-provider.test.tsx) cover current plan/preference revalidation, cross-split stale selection, immutable context, optional adaptation and consent, offline start/terminal recovery, deferred plan loading and revision changes. [Editor tests](../tests/workouts.test.tsx) check the initially unchecked shortened-plan choice.
+- [Adaptive rules tests](../tests/adaptive-scheduling.rules.test.ts) check owner/approval isolation, frozen requests, atomic progress, unrelated-map preservation, stale sequences, cycle coverage and maximum supported sizes. Counted Adaptive terminal writes add an independent `validationPages/adaptive` proof alongside up to four exercise pages to stay within Firestore's per-write expression limit.
+- [Adaptive browser flow](../tests/e2e/adaptive-scheduling.spec.ts) covers Today/Train, rest review, 320 px constraints, explicit alternative completion, offline persistence and shortened-workout inclusion against local emulators.
+
 ## Fixed calendar and exercise/weight entry verification on 2026-11-28
 
-This increment adds a 28-day Fixed calendar, inline custom exercise creation during routine building, 30 additional built-in movements (69 total), and per-set kg/lb input with canonical kilogram storage. Adaptive scheduling remains planned.
+This increment added a 28-day Fixed calendar, inline custom exercise creation during routine building, 30 additional built-in movements (69 total), and per-set kg/lb input with canonical kilogram storage. Adaptive scheduling remained planned at that checkpoint.
 
 Executed checks: all 230 unit/component tests across 15 files and all 63 Firestore emulator rules tests passed. ESLint, TypeScript checking, the production build, and formatting checks for changed code passed. PWA generation cached 57 entries.
 
@@ -114,4 +132,4 @@ Inspect desktop and iPhone-sized authentication, all onboarding steps, Today, Pl
 
 Use a production build to inspect service-worker updates and cached assets. Use a physical iPhone over HTTPS to check Safari, Add to Home Screen, safe areas, virtual keyboards, reload/background behavior, and storage recovery. Physical-device testing remains outstanding; simulated WebKit is not a substitute.
 
-Workout interruption/recovery, offline completion, rejected/conflicting writes, and duplicate-submission behavior have the Phase 3 checks described above. Initial Rolling calendar boundaries, sequence advancement, and deterministic selection have the additional checks above. Fixed calendar actions, Adaptive scoring, availability, and future overrides still require their own implementation and validation.
+Workout interruption/recovery, offline completion, rejected/conflicting writes and duplicate-submission behavior have the checks described above. Rolling calendar boundaries, Fixed actions and Adaptive scoring/availability have their own domain, UI, provider, rules and browser coverage. Future overrides and analytics require additional implementation and validation.

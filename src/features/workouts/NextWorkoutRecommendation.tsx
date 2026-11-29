@@ -5,12 +5,14 @@ import { getFixedRecommendation } from '../../domain/scheduling/fixed'
 import { useTraining } from '../../services/training/TrainingProvider'
 import { useWorkouts } from '../../services/workouts/WorkoutProvider'
 import RollingRecommendation from './RollingRecommendation'
+import AdaptiveRecommendation from './AdaptiveRecommendation'
 import './workouts.css'
 
 type Props = { disabled?: boolean; onStartingChange?: (starting: boolean) => void }
 export default function NextWorkoutRecommendation(props: Props) {
   const training = useTraining()
   const split = training.splits.find((item) => item.id === training.activeSplitId)
+  if (split?.mode === 'adaptive') return <AdaptiveRecommendation {...props} />
   return split?.mode === 'fixed' ? (
     <FixedRecommendation {...props} />
   ) : (

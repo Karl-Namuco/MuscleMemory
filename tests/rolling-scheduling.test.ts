@@ -349,6 +349,41 @@ describe('Rolling completion inclusion and cursor advancement', () => {
     expect(canAdvanceRolling(workout('push', 4), source, state)).toBe(false)
   })
 
+  it('never consumes Adaptive or Fixed completion context as Rolling progress', () => {
+    const original = workout()
+    const adaptive: WorkoutSession = {
+      ...original,
+      adaptiveContext: {
+        version: 1,
+        request: {
+          timeBudgetMinutes: 60,
+          equipment: ['Barbell'],
+          soreness: {},
+          avoidMuscles: [],
+          allowRestDay: false,
+        },
+        adapted: false,
+        estimatedMinutes: 10,
+        removedExerciseIds: [],
+        reasons: ['Adaptive selection'],
+      },
+    }
+    const fixed: WorkoutSession = {
+      ...original,
+      fixedContext: {
+        scheduleId: 'calendar',
+        generationId: 'generation',
+        occurrenceId: 'occurrence',
+        occurrenceVersion: 1,
+      },
+    }
+    for (const session of [adaptive, fixed]) {
+      expect(canAdvanceRolling(session, split(), {})).toBe(false)
+      const state = {}
+      expect(advanceRollingProgress(session, split(), state)).toBe(state)
+    }
+  })
+
   it('rejects out-of-order completion timestamps without regressing saved progress', () => {
     const state = progress('push', completedAt, 1)
     const finished = workout('pull', 1, completedAt - 1)

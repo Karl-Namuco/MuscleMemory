@@ -12,6 +12,8 @@ import WorkoutHistoryPage from '../src/features/workouts/WorkoutHistoryPage'
 import { defaultPreferences } from '../src/types/profile'
 import type { FixedSchedule } from '../src/types/fixedScheduling'
 import type { RollingProgress } from '../src/types/scheduling'
+import type { AdaptiveProgress } from '../src/types/adaptiveScheduling'
+import { defaultAdaptiveRequest } from '../src/domain/scheduling/adaptive'
 import type { Routine, TrackingType, TrainingSplit } from '../src/types/training'
 import type { WorkoutSession } from '../src/types/workout'
 
@@ -21,6 +23,7 @@ const mock = vi.hoisted(() => ({
   fixedSchedules: [] as FixedSchedule[],
   activeSplitId: null as string | null,
   rollingProgress: {} as RollingProgress,
+  adaptiveProgress: {} as AdaptiveProgress,
   sessions: [] as WorkoutSession[],
   active: null as WorkoutSession | null,
   save: vi.fn<(session: WorkoutSession) => Promise<void>>(),
@@ -71,6 +74,7 @@ vi.mock('../src/services/workouts/WorkoutProvider', () => ({
     sessions: mock.sessions,
     activeSession: mock.active,
     rollingProgress: mock.rollingProgress,
+    adaptiveProgress: mock.adaptiveProgress,
     loading: mock.loading,
     error: mock.error,
     hasPendingWrites: mock.pending,
@@ -176,6 +180,7 @@ beforeEach(() => {
   mock.fixedSchedules = []
   mock.activeSplitId = null
   mock.rollingProgress = {}
+  mock.adaptiveProgress = {}
   mock.sessions = []
   mock.active = null
   mock.unit = 'kg'
@@ -263,17 +268,51 @@ describe('Workout logger', () => {
     },
   )
 
-  it.each(['adaptive'] as const)('explains that %s recommendations are upcoming', (mode) => {
+  it('shows Adaptive inputs for an Adaptive split', () => {
     const split = useRollingSplit()
-    split.mode = mode
+    split.mode = 'adaptive'
     render(app('/train'))
     expect(screen.getByRole('region', { name: 'Your next workout' })).toHaveTextContent(
-      'Adaptive recommendations are coming',
+      'Adaptive mode',
     )
-    expect(
-      screen.queryByRole('button', { name: 'Start recommended workout' }),
-    ).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Available time (minutes)')).toBeInTheDocument()
   })
+
+  it.each([false, true])(
+    'offers an explicit split choice for a fully performed shortened Adaptive plan: %s',
+    async (countForSplit) => {
+      const session = active()
+      scheduleSession(session)
+      mock.splits[0].mode = 'adaptive'
+      session.adaptiveContext = {
+        version: 1,
+        request: defaultAdaptiveRequest(defaultPreferences()),
+        adapted: true,
+        estimatedMinutes: 10,
+        removedExerciseIds: ['omitted-entry'],
+        reasons: ['Optional exercise omitted.'],
+      }
+      const user = userEvent.setup()
+      render(app(`/train/${session.id}`))
+      actual('Weight (kg)', '40')
+      actual('Reps', '8')
+      await user.click(screen.getByRole('checkbox'))
+      await user.click(screen.getAllByRole('button', { name: 'Finish workout' })[0])
+      const dialog = screen.getByRole('dialog')
+      expect(dialog).toHaveTextContent('Optional exercises were omitted')
+      const choice = within(dialog).getByRole('checkbox', {
+        name: 'Count this workout toward my split',
+      })
+      expect(choice).not.toBeChecked()
+      if (countForSplit) await user.click(choice)
+      await user.click(within(dialog).getByRole('button', { name: 'Finish and save' }))
+      expect(mock.finish).toHaveBeenCalledWith(
+        expect.objectContaining({ adaptiveContext: session.adaptiveContext }),
+        'completed',
+        { countForSplit },
+      )
+    },
+  )
 
   it.each([false, true])(
     'finishes partial scheduled work with countForSplit=%s only after an explicit choice',
