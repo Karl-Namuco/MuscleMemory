@@ -6,6 +6,8 @@ The application includes account access, training configuration, reliable workou
 
 **Progress** shows eight local calendar weeks of workout consistency and external training volume, exercise performance trends and records from available saved history. Completed workouts and work saved in sessions ended early are distinguished. Load displays follow your kg/lb preference; calculations use canonical kilograms and only actual checked sets.
 
+**Plan → Split controls** can repeat a routine from the active split as a standalone workout with blank performed sets, or explicitly reset a Rolling/Adaptive cycle. Repeats leave unfinished split days available. Resets require an idle, synchronized account and preserve all workout history and other splits. Fixed splits link to their date-aware calendar replacement controls.
+
 ## Run locally
 
 Use a supported even-numbered Node.js LTS release (Node 24 recommended), npm, and Java 21 or later for the Firestore emulator. The package engine range is `^22.13.0 || ^24.0.0 || >=26.0.0`. Dependencies are pinned in [package-lock.json](./package-lock.json).
@@ -80,7 +82,7 @@ Playwright starts its own emulator-enabled Vite development server and refuses t
 
 Development defaults to emulators. [`.env.example`](./.env.example) documents the public Firebase web configuration for a real project. Production access requires an administrator-created `approvedUsers/{uid}` document with `active: true`; registration alone grants no private database access.
 
-The application targets Firebase Authentication, Firestore, and standard Firebase Hosting on Spark. No paid backend or Cloud Functions are required. The Adaptive, Progress and reliability update was published with compatible Firestore rules on 2026-11-29 at [MuscleMemory](https://mywebapp-cb078.web.app). Refresh older installed clients for the new scheduling fields and dashboard. See [deployment](./docs/deployment.md).
+The application targets Firebase Authentication, Firestore, and standard Firebase Hosting on Spark. No paid backend or Cloud Functions are required. The latest client, including split controls, was published with compatible Firestore rules on 2026-11-30 at [MuscleMemory](https://mywebapp-cb078.web.app). Refresh older installed clients for the current scheduling controls and dashboard. See [deployment](./docs/deployment.md).
 
 ## Design and roadmap
 
@@ -89,4 +91,4 @@ The application targets Firebase Authentication, Firestore, and standard Firebas
 - [Development roadmap](./docs/roadmap.md)
 - [Testing](./docs/testing.md)
 
-Repeat/reset overrides, progressive-overload suggestions, recovery analytics, complete data export and account deletion remain future work. History currently loads the latest 200 changed sessions without pagination or terminal-history corrections; Adaptive and Progress use that available history. Records are best performances within those saved sessions, not guaranteed lifetime records. Workout recovery downloads preserve local recovery records; they are not a complete account export. Browser storage is recoverable working state, not a guaranteed backup.
+Richer scheduling overrides, progressive-overload suggestions, recovery analytics, complete data export and account deletion remain future work. History currently loads the latest 200 changed sessions without pagination or terminal-history corrections; Adaptive and Progress use that available history. Records are best performances within those saved sessions, not guaranteed lifetime records. Workout recovery downloads preserve local recovery records; they are not a complete account export. Browser storage is recoverable working state, not a guaranteed backup.

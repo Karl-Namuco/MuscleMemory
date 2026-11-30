@@ -1,0 +1,55 @@
+.split-controls {
+  border-top: 1px solid var(--border);
+  margin-top: 24px;
+  padding-top: 22px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.split-controls h3 {
+  margin: 0 0 10px;
+  font-size: 1.0625rem;
+}
+.split-controls p {
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.7;
+  margin: 10px 0;
+}
+.split-controls-actions,
+.split-controls-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.split-controls-actions {
+  margin: 18px 0;
+}
+.split-controls-actions .btn,
+.split-controls-dialog-actions .btn {
+  min-height: 44px;
+  white-space: normal;
+  max-width: 100%;
+}
+.split-controls-dialog {
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.split-controls-dialog .field,
+.split-controls-dialog select {
+  min-width: 0;
+  width: 100%;
+}
+.split-controls-dialog-actions {
+  margin-top: 24px;
+  justify-content: flex-end;
+}
+@media (max-width: 380px) {
+  .split-controls-dialog {
+    padding: 22px;
+  }
+  .split-controls-actions .btn,
+  .split-controls-dialog-actions .btn {
+    width: 100%;
+  }
+}

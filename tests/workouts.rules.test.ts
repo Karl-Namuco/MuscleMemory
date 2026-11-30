@@ -24,7 +24,8 @@ import {
 } from 'firebase/firestore'
 import { EXERCISES } from '../src/data/exercises'
 import { createPlannedSet } from '../src/domain/training/helpers'
-import type { TrackingType } from '../src/types/training'
+import { createSplitCycleReset } from '../src/domain/scheduling/controls'
+import type { TrackingType, TrainingSplit } from '../src/types/training'
 import type { WorkoutExercise, WorkoutSession } from '../src/types/workout'
 
 let environment: RulesTestEnvironment
@@ -170,6 +171,8 @@ async function seedRollingConfiguration(
       revision: options.revision ?? 1,
       archived: false,
       mode: options.mode ?? 'rolling',
+      name: 'My split',
+      description: '',
       slots: [
         { id: 'opening-rest', label: 'Rest', routineId: null, isRestDay: true },
         { id: 'slot-one', label: 'Upper A', routineId: 'routine-one', isRestDay: false },
@@ -559,6 +562,74 @@ describe('private workout rules', () => {
     await assertSucceeds(
       writeSession(db, another, { ...next(advanced), activeSessionId: another.id }),
     )
+  })
+
+  it('resets only the split revision, preserves saved work, and rejects pre-reset completion tokens', async () => {
+    await approve('alex')
+    await seedRollingConfiguration()
+    const db = userDb()
+    const first = rollingSession('before-reset')
+    const unrelated = {
+      splitRevision: 1,
+      sequence: 5,
+      lastSlotId: 'other-slot',
+      lastSessionId: 'other-workout',
+      completedAt: 999,
+    }
+    const active = {
+      ...state(first.id),
+      rollingProgress: { 'other-split': unrelated },
+      adaptiveProgress: { 'another-split': { ...unrelated, completedSlotIds: [] } },
+    }
+    await environment.withSecurityRulesDisabled(async (context) => {
+      await setDoc(stateReference(context.firestore()), active)
+    })
+    await assertSucceeds(writeSession(db, first))
+    const firstTerminal = { ...finished(first, 'completed'), countsForSplit: true }
+    const idle = {
+      ...next(active),
+      activeSessionId: null,
+      rollingProgress: { ...active.rollingProgress, 'split-one': rollingProgress(firstTerminal) },
+    }
+    await assertSucceeds(writeSession(db, firstTerminal, idle))
+    const splitRef = doc(db, 'users', 'alex', 'splits', 'split-one')
+    const source = (await getDoc(splitRef)).data() as TrainingSplit
+    const reset = createSplitCycleReset(source, 'alex', 1002, 'cycle-reset')
+    await assertSucceeds(setDoc(splitRef, reset))
+    expect((await getDoc(stateReference(db))).data()).toEqual(idle)
+    expect((await getDoc(reference(db, first.id))).data()).toEqual(firstTerminal)
+    await assertFails(setDoc(splitRef, reset))
+
+    // A device holding the previous plan can preserve its work, but cannot consume this cycle.
+    const old = rollingSession('old-device-token', 1, 'slot-two')
+    const oldActive = { ...next(idle), activeSessionId: old.id }
+    await assertSucceeds(writeSession(db, old, oldActive))
+    const oldTerminal = { ...finished(old, 'completed'), countsForSplit: true }
+    const oldIdle = { ...next(oldActive), activeSessionId: null }
+    await assertFails(
+      writeSession(db, oldTerminal, {
+        ...oldIdle,
+        rollingProgress: { ...idle.rollingProgress, 'split-one': rollingProgress(oldTerminal) },
+      }),
+    )
+    await assertSucceeds(writeSession(db, { ...oldTerminal, countsForSplit: false }, oldIdle))
+
+    const fresh = {
+      ...rollingSession('after-reset'),
+      splitContext: { splitId: 'split-one', splitRevision: 2, slotId: 'slot-one', sequence: 0 },
+    }
+    const freshActive = { ...next(oldIdle), activeSessionId: fresh.id }
+    await assertSucceeds(writeSession(db, fresh, freshActive))
+    const freshTerminal = { ...finished(fresh, 'completed'), countsForSplit: true }
+    const final = {
+      ...next(freshActive),
+      activeSessionId: null,
+      rollingProgress: { ...idle.rollingProgress, 'split-one': rollingProgress(freshTerminal) },
+    }
+    await assertSucceeds(writeSession(db, freshTerminal, final))
+    expect((await getDoc(stateReference(db))).data()).toEqual(final)
+    expect(final.rollingProgress['split-one']).toMatchObject({ splitRevision: 2, sequence: 1 })
+    expect((await getDoc(reference(db, first.id))).data()).toEqual(firstTerminal)
   })
 
   it('rejects a completion older than its cursor and reuse of its last session identity', async () => {

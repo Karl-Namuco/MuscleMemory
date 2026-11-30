@@ -2,6 +2,22 @@
 
 Test files and commands describe repeatable checks. A passing result must be observed from execution; this document does not certify that every check has passed on a particular machine or commit.
 
+## Split controls on 2026-11-29
+
+Plan now repeats a selected current split routine as a standalone session with blank actuals, and explicitly resets a current Rolling/Adaptive cycle while preserving history and unrelated progress. Fixed splits link to their existing date-aware calendar replacement flow. Reset requires confirmed server state and no active workout or pending/recovery work, and uses a transaction to invalidate the previous split revision without clearing cursor maps.
+
+All 409 unit/component tests across 22 files passed. Focused coverage includes 12 controls-domain tests, 36 controls-component tests and all 67 workout-provider tests. It verifies metadata-only resets, old-token rejection, preserved Adaptive history influence, selected versus unrelated progress changes, offline cached repeats, stale account/plan/routine confirmations, pending/error/recovery/writer guards, duplicate submissions, transaction retries and keyboard focus recovery. ESLint, TypeScript, changed-file formatting and the production build passed. PWA generation contains 55 entries; the existing Firestore vendor chunk warning remains (approximately 554 kB).
+
+All 81 Firestore rules tests across five files passed, including a real metadata reset that preserves both maps and saved history, rejects a competing stale reset and pre-reset completion token, and accepts a fresh sequence-zero completion. The rules themselves are unchanged.
+
+The full serial browser sweep passed 18 cases with two existing WebKit concurrency skips and no failures in 7.7 minutes: all ten desktop Chromium and all eight runnable iPhone-sized WebKit cases passed. Source and documentation stayed frozen during the run; assertions and timeouts were retained.
+
+A populated local-emulator check confirmed reset through the actual interface and server transaction. Backend comparisons found only the selected split revision metadata changed; plan content, workout state, history and another split were preserved. A repeated routine opened with blank actuals, then saved a completed standalone session with newly entered 22.5 kg × 8 reps. Both progress maps and earlier history remained unchanged, and the active pointer cleared. At a measured 320 px viewport, the reset dialog stayed between x=16 and x=304 with no page or dialog horizontal overflow. This is not a physical-device installation/backgrounding check. Local test servers are stopped and temporary seeding files were removed.
+
+The specialized runtime-validation runner was listed but unavailable as a callable tool, so checks used repository commands and native browser inspection; no generated runner report is claimed.
+
+The split-controls client and compatible rules were successfully released to `mywebapp-cb078` on 2026-11-30. Final HTTPS probes returned 200 for the root, Plan, Splits, service worker, manifest and the current Plan/Splits assets. HTML routes and assets exactly matched the verified build, the Plan bundle contained both controls, and the service worker precached the new assets. Routes and the worker required revalidation; hashed assets retained immutable caching. No production test account or workout data was created. Physical-device save/reload, installation and backgrounding remain unverified.
+
 ## Progress dashboard and reliability work on 2026-11-29
 
 The new Progress dashboard derives eight calendar weeks of consistency and external load volume, actual exercise trends and observed records from available saved history. Its 15 domain and eight component tests passed. Five routing regressions cover recovery from a cached onboarding redirect while preserving intentional preference editing. The latest onboarding fix ignores newer retained drafts that match an already completed profile, without deleting checkpoints or suppressing genuinely changed drafts; all 15 focused onboarding tests passed.

@@ -4,6 +4,7 @@ import { useTraining } from '../../services/training/TrainingProvider'
 import { useAuth } from '../../services/auth/AuthProvider'
 import { estimatedRoutineMinutes } from '../../domain/training/helpers'
 import PlanNavigation from './PlanNavigation'
+import SplitControls from './SplitControls'
 import './plan.css'
 
 export default function PlanPage() {
@@ -67,6 +68,7 @@ export default function PlanPage() {
           <Link className="btn btn-secondary" to="/plan/splits">
             {split ? 'Manage your split' : 'Choose a split'}
           </Link>
+          {split && <SplitControls />}
         </section>
       )}
       <div className="section-label-row">

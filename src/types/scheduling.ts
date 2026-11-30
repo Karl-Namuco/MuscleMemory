@@ -11,6 +11,13 @@ export interface RollingCursor {
 
 export type RollingProgress = Record<string, RollingCursor>
 
+/** A confirmation remains valid only for this plan and its observed cycle progress. */
+export interface SplitCycleResetRequest {
+  splitId: string
+  splitRevision: number
+  progressToken: string
+}
+
 interface RollingSelection {
   splitId: string
   splitRevision: number

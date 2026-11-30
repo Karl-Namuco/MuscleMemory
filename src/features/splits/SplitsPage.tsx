@@ -325,6 +325,11 @@ export default function SplitsPage() {
                       >
                         {training.activeSplitId === split.id ? 'Deactivate' : 'Make active'}
                       </button>
+                      {training.activeSplitId === split.id && (
+                        <Link className="btn btn-secondary" to="/plan">
+                          Split controls
+                        </Link>
+                      )}
                     </>
                   )}
                   <button
@@ -394,8 +399,8 @@ export default function SplitsPage() {
         </div>
       </section>
       <p className="training-footnote">
-        Splits define your training sequence. Fixed splits use Calendar for dated workouts; Adaptive
-        recommendations are coming later.
+        Splits define your training sequence. Plan has repeat and cycle controls; Calendar keeps
+        Fixed workouts on their chosen dates.
       </p>
       <Dialog.Root
         open={Boolean(editor)}

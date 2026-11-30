@@ -16,6 +16,8 @@ import type { Routine, TrainingSplit } from '../src/types/training'
 import type { WorkoutSession } from '../src/types/workout'
 import { defaultPreferences, EQUIPMENT, type UserPreferences } from '../src/types/profile'
 import { defaultAdaptiveRequest } from '../src/domain/scheduling/adaptive'
+import { getSplitCycleResetRequest } from '../src/domain/scheduling/controls'
+import type { WorkoutState } from '../src/services/workouts/storage'
 
 interface Reference {
   path: string
@@ -47,6 +49,8 @@ const mock = vi.hoisted(() => ({
   activeSplitId: null as string | null,
   trainingLoading: false,
   trainingPending: false,
+  trainingCached: false,
+  trainingRecovery: 0,
   trainingError: null as string | null,
   persisted: new Map<string, WorkoutCheckpoint>(),
   remote: new Map<string, unknown>(),
@@ -56,6 +60,11 @@ const mock = vi.hoisted(() => ({
   delayClear: null as null | (() => Promise<void>),
   offline: false,
   deferSnapshots: false,
+  snapshotPending: false,
+  transactions: [] as { reads: string[]; writes: Write[] }[],
+  beforeTransactionRead: null as null | ((path: string) => Promise<void>),
+  transactionFailure: null as Error | null,
+  beforeTransactionRetry: null as null | (() => Promise<void>),
 }))
 
 vi.mock('../src/services/auth/AuthProvider', () => ({
@@ -78,6 +87,8 @@ vi.mock('../src/services/training/TrainingProvider', () => ({
     activeSplitId: mock.activeSplitId,
     loading: mock.trainingLoading,
     hasPendingWrites: mock.trainingPending,
+    fromCache: mock.trainingCached,
+    recoveryCount: mock.trainingRecovery,
     error: mock.trainingError,
   }),
 }))
@@ -136,10 +147,41 @@ vi.mock('firebase/firestore', () => ({
         }),
     }
   },
+  runTransaction: async (
+    _db: unknown,
+    update: (transaction: {
+      get: (reference: Reference) => Promise<Snapshot>
+      set: (reference: Reference, value: unknown) => void
+    }) => Promise<void>,
+  ) => {
+    const attemptUpdate = async () => {
+      const attempt = { reads: [] as string[], writes: [] as Write[] }
+      mock.transactions.push(attempt)
+      await update({
+        get: async (reference: Reference) => {
+          attempt.reads.push(reference.path)
+          await mock.beforeTransactionRead?.(reference.path)
+          return snapshotFor(reference)
+        },
+        set: (reference: Reference, value: unknown) => {
+          attempt.writes.push({ path: reference.path, value: structuredClone(value) })
+        },
+      })
+      return attempt
+    }
+    let attempt = await attemptUpdate()
+    if (mock.beforeTransactionRetry) {
+      await mock.beforeTransactionRetry()
+      attempt = await attemptUpdate()
+    }
+    if (mock.transactionFailure) throw mock.transactionFailure
+    for (const write of attempt.writes) mock.remote.set(write.path, structuredClone(write.value))
+    notifyRemote()
+  },
 }))
 
 function snapshotFor(reference: Reference): Snapshot {
-  const metadata = { hasPendingWrites: false, fromCache: mock.offline }
+  const metadata = { hasPendingWrites: mock.snapshotPending, fromCache: mock.offline }
   const value = mock.remote.get(reference.path)
   return {
     metadata,
@@ -253,6 +295,8 @@ beforeEach(() => {
   mock.activeSplitId = null
   mock.trainingLoading = false
   mock.trainingPending = false
+  mock.trainingCached = false
+  mock.trainingRecovery = 0
   mock.trainingError = null
   mock.persisted.clear()
   mock.remote.clear()
@@ -262,6 +306,11 @@ beforeEach(() => {
   mock.delayClear = null
   mock.offline = false
   mock.deferSnapshots = false
+  mock.snapshotPending = false
+  mock.transactions.length = 0
+  mock.beforeTransactionRead = null
+  mock.transactionFailure = null
+  mock.beforeTransactionRetry = null
   current = null
   Object.defineProperty(navigator, 'locks', {
     configurable: true,
@@ -1063,6 +1112,403 @@ describe('Adaptive workout coordination', () => {
     expect(sessionWrite(1).exercises[0].sets[0].completedAt).not.toBeNull()
     await confirm(1)
     expect(api().adaptiveProgress).toEqual({})
+  })
+})
+
+function prepareCycleReset(mode: 'rolling' | 'adaptive' = 'rolling') {
+  const timestamp = Date.now() - 1000
+  const split: TrainingSplit = {
+    id: 'reset-split',
+    ownerId: mock.uid,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    archived: false,
+    schemaVersion: 1,
+    revision: 1,
+    mutationId: 'split-before-reset',
+    previousMutationId: null,
+    name: 'My split',
+    description: 'Keep this plan',
+    mode,
+    slots: [
+      { id: 'first-slot', label: 'First', routineId: mock.routines[0].id, isRestDay: false },
+      { id: 'second-slot', label: 'Second', routineId: mock.routines[0].id, isRestDay: false },
+    ],
+  }
+  const cursor = {
+    splitRevision: split.revision,
+    sequence: 1,
+    lastSlotId: 'first-slot',
+    lastSessionId: 'completed-session',
+    completedAt: timestamp,
+  }
+  const workoutState: WorkoutState = {
+    id: 'current',
+    ownerId: mock.uid,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    schemaVersion: 1,
+    revision: 1,
+    mutationId: 'state-before-reset',
+    previousMutationId: null,
+    activeSessionId: null,
+    rollingProgress: { [split.id]: cursor, 'other-split': { ...cursor, sequence: 4 } },
+    adaptiveProgress: {
+      [split.id]: { ...cursor, completedSlotIds: ['first-slot'] },
+      'other-split': { ...cursor, sequence: 3, completedSlotIds: ['second-slot'] },
+    },
+  }
+  const settings = {
+    id: 'current',
+    ownerId: mock.uid,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    archived: false,
+    schemaVersion: 1,
+    revision: 1,
+    mutationId: 'settings-before-reset',
+    previousMutationId: null,
+    activeSplitId: split.id,
+  }
+  mock.splits = [split]
+  mock.activeSplitId = split.id
+  mock.remote.set(`users/${mock.uid}/splits/${split.id}`, split)
+  mock.remote.set(`users/${mock.uid}/trainingSettings/current`, settings)
+  mock.remote.set(`users/${mock.uid}/workoutState/current`, workoutState)
+  mock.remote.set(`users/${mock.uid}/splits/other-split`, { ...split, id: 'other-split' })
+  return {
+    split,
+    workoutState,
+    settings,
+    request: getSplitCycleResetRequest(
+      split,
+      workoutState.rollingProgress!,
+      workoutState.adaptiveProgress!,
+    ),
+  }
+}
+
+describe('split cycle reset coordination', () => {
+  it.each(['rolling', 'adaptive'] as const)(
+    'changes only the selected %s split metadata and preserves all workout state',
+    async (mode) => {
+      const { split, request } = prepareCycleReset(mode)
+      const before = structuredClone(mock.remote)
+      render(tree())
+      await settle()
+      await act(async () => {
+        await api().resetSplitCycle(request)
+      })
+      expect(mock.transactions).toHaveLength(1)
+      expect(mock.transactions[0].reads).toEqual([
+        `users/${mock.uid}/splits/${split.id}`,
+        `users/${mock.uid}/trainingSettings/current`,
+        `users/${mock.uid}/workoutState/current`,
+      ])
+      expect(mock.transactions[0].writes).toHaveLength(1)
+      const changed = mock.remote.get(`users/${mock.uid}/splits/${split.id}`) as TrainingSplit
+      expect(changed).toEqual({
+        ...split,
+        revision: 2,
+        updatedAt: Date.now(),
+        mutationId: expect.any(String),
+        previousMutationId: split.mutationId,
+      })
+      expect(changed.mutationId).not.toBe(split.mutationId)
+      for (const [path, value] of before)
+        if (path !== `users/${mock.uid}/splits/${split.id}`)
+          expect(mock.remote.get(path)).toEqual(value)
+      expect(mock.persisted.size).toBe(0)
+      expect(mock.commits).toHaveLength(0)
+    },
+  )
+
+  it.each(['loading', 'pending', 'cached', 'recovery', 'error'] as const)(
+    'rejects a reset while training is %s',
+    async (condition) => {
+      const { request } = prepareCycleReset()
+      mock.trainingLoading = condition === 'loading'
+      mock.trainingPending = condition === 'pending'
+      mock.trainingCached = condition === 'cached'
+      mock.trainingRecovery = condition === 'recovery' ? 1 : 0
+      mock.trainingError = condition === 'error' ? 'Cannot load training' : null
+      render(tree())
+      await settle()
+      await expect(api().resetSplitCycle(request)).rejects.toThrow('finish synchronizing')
+      expect(mock.transactions).toHaveLength(0)
+    },
+  )
+
+  it.each(['cached', 'pending', 'loading'] as const)(
+    'rejects unconfirmed %s workout sources',
+    async (condition) => {
+      const { request } = prepareCycleReset()
+      mock.offline = condition === 'cached'
+      mock.snapshotPending = condition === 'pending'
+      mock.deferSnapshots = condition === 'loading'
+      render(tree())
+      await settle()
+      await expect(api().resetSplitCycle(request)).rejects.toThrow(
+        condition === 'loading' ? 'finish loading' : 'finish synchronizing',
+      )
+      expect(mock.transactions).toHaveLength(0)
+    },
+  )
+
+  it('requires an online browser even with previously confirmed snapshots', async () => {
+    const { request } = prepareCycleReset()
+    render(tree())
+    await settle()
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    try {
+      await expect(api().resetSplitCycle(request)).rejects.toThrow('Reconnect')
+      expect(mock.transactions).toHaveLength(0)
+    } finally {
+      online.mockRestore()
+    }
+  })
+
+  it('requires the workout writer lock', async () => {
+    const { request } = prepareCycleReset()
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: async (
+          _name: string,
+          _options: unknown,
+          callback: (lock: null) => Promise<void>,
+        ) => callback(null),
+      },
+    })
+    render(tree())
+    await settle()
+    await expect(api().resetSplitCycle(request)).rejects.toThrow('Another tab')
+    expect(mock.transactions).toHaveLength(0)
+  })
+
+  it.each(['dirty', 'attempt', 'error', 'conflict'] as const)(
+    'preserves a %s recovery checkpoint and refuses reset',
+    async (condition) => {
+      const { request } = prepareCycleReset()
+      const session = createWorkoutSession(mock.routines[0], mock.uid)
+      const checkpoint: WorkoutCheckpoint = {
+        key: `${mock.uid}:${session.id}`,
+        uid: mock.uid,
+        session,
+        baseRevision: 0,
+        baseMutationId: null,
+        version: 1,
+        dirty: condition === 'dirty',
+        attempt: condition === 'attempt' ? { session, state: null, version: 1 } : null,
+        stateBase: null,
+        error: condition === 'error' ? 'Cloud save rejected' : null,
+        conflict: condition === 'conflict',
+      }
+      mock.persisted.set(checkpoint.key, checkpoint)
+      render(tree())
+      await settle()
+      await expect(api().resetSplitCycle(request)).rejects.toThrow('recovery')
+      expect(mock.persisted.has(checkpoint.key)).toBe(true)
+      expect(mock.transactions).toHaveLength(0)
+    },
+  )
+
+  it('refuses reset while unreadable recovery is retained', async () => {
+    const { request } = prepareCycleReset()
+    mock.persisted.set('broken', {
+      uid: mock.uid,
+      session: { ownerId: mock.uid },
+    } as WorkoutCheckpoint)
+    render(tree())
+    await settle()
+    await expect(api().resetSplitCycle(request)).rejects.toThrow('finish synchronizing')
+    expect(api().unreadableCount).toBe(1)
+    expect(mock.transactions).toHaveLength(0)
+  })
+
+  it('refuses reset while a workout write is in flight', async () => {
+    const { request } = prepareCycleReset()
+    render(tree())
+    await settle()
+    await start()
+    await advance()
+    expect(mock.commits).toHaveLength(1)
+    await expect(api().resetSplitCycle(request)).rejects.toThrow('recovery')
+    expect(mock.transactions).toHaveLength(0)
+  })
+
+  it.each(['local-pointer', 'remote-pointer', 'cloud-session'] as const)(
+    'rejects an active workout found in %s',
+    async (location) => {
+      const { request, workoutState } = prepareCycleReset()
+      if (location === 'local-pointer')
+        mock.remote.set(`users/${mock.uid}/workoutState/current`, {
+          ...workoutState,
+          activeSessionId: 'another-active-session',
+        })
+      if (location === 'cloud-session') {
+        const session = createWorkoutSession(mock.routines[0], mock.uid)
+        mock.remote.set(`users/${mock.uid}/workoutSessions/${session.id}`, session)
+      }
+      render(tree())
+      await settle()
+      if (location === 'remote-pointer')
+        mock.remote.set(`users/${mock.uid}/workoutState/current`, {
+          ...workoutState,
+          activeSessionId: 'remote-active-session',
+        })
+      await expect(api().resetSplitCycle(request)).rejects.toThrow('active workout')
+      expect(mock.transactions.flatMap((attempt) => attempt.writes)).toEqual([])
+    },
+  )
+
+  it.each(['revision', 'activation', 'progress', 'missing-progress'] as const)(
+    'rejects remote %s changes after confirmation was opened',
+    async (condition) => {
+      const { request, workoutState, split, settings } = prepareCycleReset()
+      render(tree())
+      await settle()
+      if (condition === 'revision')
+        mock.remote.set(`users/${mock.uid}/splits/${split.id}`, {
+          ...split,
+          revision: 2,
+          previousMutationId: split.mutationId,
+          mutationId: 'remote-split-edit',
+        })
+      if (condition === 'activation')
+        mock.remote.set(`users/${mock.uid}/trainingSettings/current`, {
+          ...settings,
+          activeSplitId: 'other-split',
+        })
+      if (condition === 'progress' || condition === 'missing-progress')
+        mock.remote.set(`users/${mock.uid}/workoutState/current`, {
+          ...workoutState,
+          rollingProgress:
+            condition === 'missing-progress'
+              ? {}
+              : {
+                  ...workoutState.rollingProgress,
+                  [split.id]: { ...workoutState.rollingProgress![split.id], sequence: 2 },
+                },
+        })
+      await expect(api().resetSplitCycle(request)).rejects.toThrow('progress changed')
+      expect(mock.transactions.flatMap((attempt) => attempt.writes)).toEqual([])
+    },
+  )
+
+  it('allows unrelated progress to change without rewriting any state map', async () => {
+    const { request, workoutState } = prepareCycleReset()
+    render(tree())
+    await settle()
+    const remoteState = {
+      ...workoutState,
+      rollingProgress: {
+        ...workoutState.rollingProgress,
+        'other-split': { ...workoutState.rollingProgress!['other-split'], sequence: 5 },
+      },
+    }
+    mock.remote.set(`users/${mock.uid}/workoutState/current`, remoteState)
+    await act(async () => {
+      await api().resetSplitCycle(request)
+    })
+    expect(mock.remote.get(`users/${mock.uid}/workoutState/current`)).toEqual(remoteState)
+    expect(mock.transactions[0].writes).toHaveLength(1)
+  })
+
+  it('rechecks queued reset guards after an earlier device operation finishes', async () => {
+    const { request } = prepareCycleReset()
+    const view = render(tree())
+    await settle()
+    let release!: () => void
+    mock.delayClear = () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    let clearing!: Promise<void>
+    let reset!: Promise<unknown>
+    await act(async () => {
+      clearing = api().clearUnreadableRecovery()
+      for (let count = 0; count < 5; count++) await Promise.resolve()
+      reset = api()
+        .resetSplitCycle(request)
+        .catch((failure: unknown) => failure)
+    })
+    mock.trainingPending = true
+    view.rerender(tree())
+    await settle()
+    await act(async () => {
+      release()
+      await clearing
+      expect(await reset).toBeInstanceOf(Error)
+    })
+    expect(mock.transactions).toHaveLength(0)
+  })
+
+  it('rejects a reset if the account switches during a transaction read', async () => {
+    const { request } = prepareCycleReset()
+    const view = render(tree())
+    await settle()
+    let release!: () => void
+    mock.beforeTransactionRead = () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    let reset!: Promise<unknown>
+    await act(async () => {
+      reset = api()
+        .resetSplitCycle(request)
+        .catch((failure: unknown) => failure)
+      for (let count = 0; count < 10; count++) await Promise.resolve()
+    })
+    mock.uid = 'owner-b'
+    view.rerender(tree())
+    await settle()
+    await act(async () => {
+      release()
+      expect(await reset).toBeInstanceOf(Error)
+    })
+    expect(mock.transactions.flatMap((attempt) => attempt.writes)).toEqual([])
+    expect(mock.persisted.size).toBe(0)
+  })
+
+  it('does not bump the revision twice when the same confirmation is submitted again', async () => {
+    const { request, split } = prepareCycleReset()
+    render(tree())
+    await settle()
+    await act(async () => {
+      await api().resetSplitCycle(request)
+    })
+    await expect(api().resetSplitCycle(request)).rejects.toThrow('progress changed')
+    expect(mock.transactions.flatMap((attempt) => attempt.writes)).toHaveLength(1)
+    expect(mock.remote.get(`users/${mock.uid}/splits/${split.id}`)).toMatchObject({ revision: 2 })
+  })
+
+  it('rechecks the current account before a Firestore transaction retry reads or writes', async () => {
+    const { request } = prepareCycleReset()
+    const before = structuredClone(mock.remote)
+    const view = render(tree())
+    await settle()
+    mock.beforeTransactionRetry = async () => {
+      mock.uid = 'owner-b'
+      view.rerender(tree())
+      await settle()
+    }
+    await expect(api().resetSplitCycle(request)).rejects.toThrow('account changed')
+    expect(mock.transactions).toHaveLength(2)
+    expect(mock.transactions[1]).toEqual({ reads: [], writes: [] })
+    expect(mock.remote).toEqual(before)
+  })
+
+  it('reports a server rejection without creating a local checkpoint or changing progress', async () => {
+    const { request } = prepareCycleReset()
+    const before = structuredClone(mock.remote)
+    mock.transactionFailure = new Error('Cloud reset rejected')
+    render(tree())
+    await settle()
+    await expect(api().resetSplitCycle(request)).rejects.toThrow('Cloud reset rejected')
+    expect(mock.remote).toEqual(before)
+    expect(mock.persisted.size).toBe(0)
+    expect(api().hasPendingWrites).toBe(false)
   })
 })
 

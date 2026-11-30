@@ -1,6 +1,6 @@
 # Firebase configuration and deployment
 
-Status: the Adaptive, Progress and reliability update was deployed to the existing `mywebapp-cb078` project on 2026-11-29 at [MuscleMemory](https://mywebapp-cb078.web.app). Hosting and compatible Firestore rules were released together; no indexes changed. Counted terminal Adaptive writes include a separate cycle-coverage proof alongside bounded exercise-validation pages. Older installed clients need to refresh to understand the scheduling fields, proof writes and Progress dashboard. Physical-device checks remain separate; see [testing](./testing.md).
+Status: the latest client, including split controls, was deployed to the existing `mywebapp-cb078` project on 2026-11-30 at [MuscleMemory](https://mywebapp-cb078.web.app). Hosting and compatible Firestore rules were released together. Split controls reuse existing revision rules; no schema, rule or index expansion was needed. Counted terminal Adaptive writes include a separate cycle-coverage proof alongside bounded exercise-validation pages. Older installed clients need to refresh for the current scheduling controls, proof writes and Progress dashboard. Physical-device checks remain separate; see [testing](./testing.md).
 
 ## Local development
 

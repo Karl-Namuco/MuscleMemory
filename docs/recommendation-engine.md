@@ -1,6 +1,6 @@
 # Recommendation engine design
 
-Status: Rolling, Fixed and initial Adaptive scheduling are implemented on Today and Train. Repeat/reset overrides remain future Phase 4 work.
+Status: Rolling, Fixed and initial Adaptive scheduling are implemented on Today and Train. Plan includes standalone repeats and confirmed Rolling/Adaptive cycle resets. Fixed calendars retain their date-aware replacement flow.
 
 The [Rolling module](../src/domain/scheduling/rolling.ts) and [Adaptive module](../src/domain/scheduling/adaptive.ts) use plain-data inputs and outputs, independent of React, Firebase and browser APIs. The supplied instant and timezone determine calendar behavior. Adaptive version 1 uses deterministic scoring with stable ID tie-breaking.
 
@@ -26,7 +26,7 @@ A scheduled workout counts automatically when its frozen planned sets have all b
 
 `workoutState/current` stores a `rollingProgress` cursor for each split: split revision, next sequence, last counted slot and session IDs, and completion timestamp. Terminal session history, clearing the active-workout pointer, and advancing the matching cursor are one atomic write. The durable checkpoint also retains the attempted state, so offline completion, reload, retry, and conflict recovery preserve the same token. Rules reject forged, duplicate, stale, or out-of-order cursor changes and preserve unrelated splits' progress. Historical workouts started before sequence tokens were introduced remain standalone for advancement purposes.
 
-Switching active splits preserves each split's cursor. Editing a split starts the new revision at its first training slot. A workout for a split that changed or is no longer active can still save completed history without advancing it. There is no reset interface yet.
+Switching active splits preserves each split's cursor. Editing a split starts the new revision at its first training slot. A workout for a split that changed or is no longer active can still save completed history without advancing it. Plan now provides an explicit confirmed cycle reset as described below.
 
 ## Current Fixed scheduling
 
@@ -61,7 +61,11 @@ Inputs are stored per account and local date in tab session storage and do not c
 
 Rolling advancement follows the qualification rules above. A long absence preserves unfinished slots and does not accumulate catch-up sessions. Adaptive's restart factor favors a shorter feasible saved plan.
 
-Fixed calendars implement explicit move, swap, and skip actions with revision and occurrence-version checks. Rolling repeat/skip/swap/reset controls and richer override history remain future work; a library workout remains standalone. Historical corrections will invalidate affected analytics and recommendations. Progressive-overload suggestions will require repeated eligible performance and remain user-editable.
+Plan's **Split controls** applies to the active split. **Repeat a workout** selects a current, available routine by its split slot and starts a standalone session with blank actuals. It does not replay a historical snapshot, copy previous performed values, or consume any scheduled day. Rest slots and missing/archived routines cannot be selected. The confirmation freezes the account, plan, selected slot and routine so edits require review before starting.
+
+**Reset cycle** requires current Rolling/Adaptive progress, an idle workout pointer, a writer tab, server-confirmed data and no pending/recovery changes. Its confirmation freezes the selected split revision and canonical cursor token. A server transaction rechecks the active split, current workout pointer and selected cursor before making a metadata-only split revision bump. Saved content, both progress maps and every history document remain unchanged; the new revision makes the old cursor ineligible. Rolling returns to the first training slot without inheriting its prior rest wait. Adaptive makes all training slots available again while continuing to score actual recent training. Only the next qualifying completion replaces that split's old cursor; other splits stay intact. Existing revision rules reject stale reset writes and pre-reset completion tokens, while an old workout can still save uncounted history.
+
+Fixed calendars implement explicit move, swap, and skip actions with revision and occurrence-version checks. Their split control links to the existing calendar replacement flow, where the user chooses dates and confirms replacing unresolved occurrences. Rolling skip/swap controls and richer override history remain future work. Historical corrections will invalidate affected analytics and recommendations. Progressive-overload suggestions will require repeated eligible performance and remain user-editable.
 
 ## Required validation
 

@@ -6,6 +6,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore'
@@ -32,7 +33,13 @@ import {
   getRollingRecommendation,
   isPartialWorkout,
 } from '../../domain/scheduling/rolling'
-import type { RollingProgress } from '../../types/scheduling'
+import type { RollingProgress, SplitCycleResetRequest } from '../../types/scheduling'
+import {
+  createSplitCycleReset,
+  getSplitCycleResetRequest,
+  hasSplitCycleProgress,
+} from '../../domain/scheduling/controls'
+import { trainingSettingsSchema, trainingSplitSchema } from '../../schemas/training'
 import type { AdaptiveProgress, AdaptiveRequest } from '../../types/adaptiveScheduling'
 import { adaptiveRequestSchema } from '../../schemas/adaptiveScheduling'
 import {
@@ -86,6 +93,7 @@ export interface WorkoutData {
   rejectedSessions: WorkoutSession[]
   unreadableCount: number
   startWorkout: (routine: Routine, options?: StartWorkoutOptions) => Promise<string>
+  resetSplitCycle: (request: SplitCycleResetRequest) => Promise<void>
   saveWorkout: (session: WorkoutSession) => Promise<void>
   finishWorkout: (
     session: WorkoutSession,
@@ -875,6 +883,128 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
   }
   syncRef.current = sync
 
+  async function resetSplitCycle(request: SplitCycleResetRequest) {
+    const token = generation.current
+    // Keep the reviewed selection fixed while this operation waits behind a checkpoint.
+    const selection = { ...request }
+    await enqueue(async () => {
+      const ownerId = requireOwner()
+      const assertReady = () => {
+        const currentAccount = accountLatest.current
+        if (
+          generation.current !== token ||
+          owner.current !== ownerId ||
+          !currentAccount ||
+          currentAccount.profile.uid !== ownerId
+        )
+          throw new Error('The account changed. Review your split before resetting its cycle.')
+        requireOwner()
+        const plan = trainingLatest.current
+        if (
+          !navigator.onLine ||
+          plan.loading ||
+          plan.error ||
+          plan.hasPendingWrites ||
+          plan.fromCache ||
+          plan.recoveryCount > 0 ||
+          currentAccount.hasPendingWrites ||
+          listenerError.current ||
+          storageError.current ||
+          writerError.current ||
+          [...sources.current.values()].some((source) => source.pending || source.cached)
+        )
+          throw new Error(
+            'Reconnect and wait for your training plan and workouts to finish synchronizing before resetting the cycle.',
+          )
+        if (
+          localWrites.current > 1 ||
+          inFlight.current.size ||
+          quarantined.current.length ||
+          [...checkpoints.current.values()].some(
+            (row) => row.dirty || row.attempt || row.error || row.conflict,
+          )
+        )
+          throw new Error(
+            'Synchronize or resolve your workout recovery before resetting the cycle.',
+          )
+        if (
+          state.current?.activeSessionId ||
+          [...cloud.current.values()].some((session) => session.status === 'active') ||
+          [...checkpoints.current.values()].some((row) => row.session.status === 'active')
+        )
+          throw new Error('Finish or end your active workout before resetting the cycle.')
+        const split = plan.splits.find((item) => item.id === selection.splitId)
+        if (
+          !split ||
+          plan.activeSplitId !== split.id ||
+          split.revision !== selection.splitRevision ||
+          !hasSplitCycleProgress(
+            split,
+            state.current?.rollingProgress ?? {},
+            state.current?.adaptiveProgress ?? {},
+          ) ||
+          getSplitCycleResetRequest(
+            split,
+            state.current?.rollingProgress ?? {},
+            state.current?.adaptiveProgress ?? {},
+          ).progressToken !== selection.progressToken
+        )
+          throw new Error(
+            'Your split or its progress changed. Review the current cycle and try again.',
+          )
+      }
+      assertReady()
+      const db = getFirebaseServices().db
+      const splitRef = doc(db, 'users', ownerId, 'splits', selection.splitId)
+      const settingsRef = doc(db, 'users', ownerId, 'trainingSettings', 'current')
+      const stateRef = doc(db, 'users', ownerId, 'workoutState', 'current')
+      const mutationId = crypto.randomUUID()
+      await runTransaction(db, async (transaction) => {
+        assertReady()
+        const splitSnapshot = await transaction.get(splitRef)
+        assertReady()
+        const settingsSnapshot = await transaction.get(settingsRef)
+        assertReady()
+        const stateSnapshot = await transaction.get(stateRef)
+        assertReady()
+        if (!splitSnapshot.exists() || !settingsSnapshot.exists() || !stateSnapshot.exists())
+          throw new Error(
+            'Your split or its progress changed. Review the current cycle and try again.',
+          )
+        const split = trainingSplitSchema.parse(splitSnapshot.data())
+        const settings = trainingSettingsSchema.parse(settingsSnapshot.data())
+        const currentState = workoutStateSchema.parse(stateSnapshot.data())
+        if (
+          split.id !== selection.splitId ||
+          split.ownerId !== ownerId ||
+          settings.id !== 'current' ||
+          settings.ownerId !== ownerId ||
+          settings.activeSplitId !== split.id ||
+          currentState.ownerId !== ownerId ||
+          split.revision !== selection.splitRevision ||
+          !hasSplitCycleProgress(
+            split,
+            currentState.rollingProgress ?? {},
+            currentState.adaptiveProgress ?? {},
+          ) ||
+          getSplitCycleResetRequest(
+            split,
+            currentState.rollingProgress ?? {},
+            currentState.adaptiveProgress ?? {},
+          ).progressToken !== selection.progressToken
+        )
+          throw new Error(
+            'Your split or its progress changed. Review the current cycle and try again.',
+          )
+        if (currentState.activeSessionId)
+          throw new Error('Finish or end your active workout before resetting the cycle.')
+        const reset = createSplitCycleReset(split, ownerId, Date.now(), mutationId)
+        assertReady()
+        transaction.set(splitRef, reset)
+      })
+    })
+  }
+
   async function startWorkout(routine: Routine, options?: StartWorkoutOptions) {
     const ownerId = requireOwner()
     return enqueue(async () => {
@@ -1309,6 +1439,7 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
         rejectedSessions,
         unreadableCount,
         startWorkout,
+        resetSplitCycle,
         saveWorkout,
         finishWorkout,
         retrySync,
